@@ -1,0 +1,690 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppRole
+import com.example.data.model.AttendanceRecord
+import com.example.data.model.AttendanceSession
+import com.example.data.model.AttendanceStatus
+import com.example.ui.components.AttendanceStatusPill
+import com.example.ui.components.BaristamaSegmentedTabs
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillTabItem
+import com.example.ui.theme.LocalBaristamaConfig
+import com.example.ui.theme.StatusAlpa
+import com.example.ui.theme.StatusHadir
+import com.example.ui.theme.StatusHadirContainer
+import com.example.ui.theme.StatusIzin
+import com.example.ui.theme.StatusSakit
+import com.example.ui.viewmodel.BaristamaViewModel
+import com.example.ui.viewmodel.UiState
+import com.example.util.AdminPrintableQrDialog
+import com.example.util.DateUtils
+import com.example.util.ExportUtils
+import com.example.util.buildAttendanceSessionQrPayload
+
+@Composable
+fun AttendanceScreen(viewModel: BaristamaViewModel) {
+    val context = LocalContext.current
+    val appConfig = LocalBaristamaConfig.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
+    val membersState by viewModel.membersState.collectAsStateWithLifecycle()
+    val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
+    val recordsState by viewModel.recordsState.collectAsStateWithLifecycle()
+
+    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
+    if (!canEdit) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            EmptyStatePanel(
+                icon = Icons.Rounded.Lock,
+                title = "Fitur Khusus Admin & Pembina",
+                subtitle = "Pemantauan dan pengelolaan absensi hanya dapat diakses oleh Admin atau Pembina."
+            )
+        }
+        return
+    }
+
+    val members = (membersState as? UiState.Success)?.data.orEmpty()
+        .filter { !it.isAlumni && it.status == "Aktif" }
+        .sortedBy { it.nia }
+    val sessions = (sessionsState as? UiState.Success)?.data.orEmpty()
+        .sortedByDescending { DateUtils.toSortableKey(it.date) }
+    val allRecords = (recordsState as? UiState.Success)?.data.orEmpty()
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Absensi & QR Live, 1 = Riwayat Sesi
+    var editingSessionId by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(DateUtils.todayDdMmYyyy()) }
+    var topic by remember(appConfig.appName) { mutableStateOf("Latihan Rutin ${appConfig.appName}") }
+    var reguFilter by remember { mutableStateOf("Semua") }
+    var classFilter by remember { mutableStateOf("Semua") }
+    var qrSessionForDialog by remember { mutableStateOf<AttendanceSession?>(null) }
+
+    val draftStatuses = remember { mutableStateMapOf<String, AttendanceStatus>() }
+    val draftNotes = remember { mutableStateMapOf<String, String>() }
+
+    // Default seluruh anggota dimulai dari status ALPA agar lebih mudah diidentifikasi
+    LaunchedEffect(members) {
+        members.forEach { m ->
+            if (!draftStatuses.containsKey(m.id)) {
+                draftStatuses[m.id] = AttendanceStatus.ALPA
+            }
+        }
+    }
+
+    // Sinkronisasi otomatis presensi masuk dari Scan QR siswa ke form & monitor Admin
+    LaunchedEffect(allRecords, editingSessionId, date) {
+        val targetDate = DateUtils.formatDdMmYyyy(date)
+        val matchingRecords = if (editingSessionId.isNotBlank()) {
+            allRecords.filter { it.sessionId == editingSessionId }
+        } else {
+            allRecords.filter {
+                DateUtils.formatDdMmYyyy(it.date) == targetDate &&
+                    it.note.contains("Scan QR", ignoreCase = true)
+            }
+        }
+        matchingRecords.forEach { rec ->
+            draftStatuses[rec.memberId] = rec.attendanceStatus
+            if (rec.note.isNotBlank()) {
+                draftNotes[rec.memberId] = rec.note
+            }
+        }
+    }
+
+    val reguChoices = remember(appConfig.reguPutraName, appConfig.reguPutriName) {
+        listOf("Semua", appConfig.reguPutraName, appConfig.reguPutriName).distinct()
+    }
+
+    val filteredMembers = remember(members, reguFilter, classFilter, appConfig) {
+        members.filter { m ->
+            val matchRegu = when (reguFilter) {
+                "Semua" -> true
+                appConfig.reguPutraName -> m.regu.equals(appConfig.reguPutraName, ignoreCase = true) || m.gender == "Putra"
+                appConfig.reguPutriName -> m.regu.equals(appConfig.reguPutriName, ignoreCase = true) || m.gender == "Putri"
+                else -> m.regu.equals(reguFilter, ignoreCase = true)
+            }
+            matchRegu && (classFilter == "Semua" || m.className == classFilter)
+        }
+    }
+
+    val liveQrRecords = remember(allRecords, editingSessionId, date) {
+        val targetDate = DateUtils.formatDdMmYyyy(date)
+        allRecords.filter { rec ->
+            val matchSession = if (editingSessionId.isNotBlank()) {
+                rec.sessionId == editingSessionId
+            } else {
+                DateUtils.formatDdMmYyyy(rec.date) == targetDate
+            }
+            matchSession && rec.attendanceStatus == AttendanceStatus.HADIR
+        }
+    }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        uri?.let {
+            val formattedDate = DateUtils.formatDdMmYyyy(date)
+            val headers = listOf("Tanggal", "NIA", "Nama", "Regu", "Kelas", "Status", "Catatan")
+            val rows = filteredMembers.map { m ->
+                val st = draftStatuses[m.id] ?: AttendanceStatus.ALPA
+                val note = draftNotes[m.id].orEmpty()
+                listOf(formattedDate, m.nia, m.fullName, m.regu, m.className, st.label, note)
+            }
+            ExportUtils.writeCsvReport(context, it, headers, rows)
+                .onSuccess { viewModel.showMessage("Rekap absensi CSV berhasil disimpan") }
+                .onFailure { e -> viewModel.showMessage("Gagal ekspor CSV: ${e.localizedMessage}") }
+        }
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        uri?.let {
+            val formattedDate = DateUtils.formatDdMmYyyy(date)
+            val headers = listOf("NIA", "Nama", "Regu", "Status", "Catatan")
+            val rows = filteredMembers.map { m ->
+                val st = draftStatuses[m.id] ?: AttendanceStatus.ALPA
+                listOf(m.nia, m.fullName, m.regu, st.label, draftNotes[m.id].orEmpty())
+            }
+            ExportUtils.writePdfReport(
+                context = context,
+                uri = it,
+                title = "Laporan Absensi Latihan ${appConfig.appName}",
+                subtitle = "$formattedDate • $topic • ${appConfig.schoolName}",
+                headers = headers,
+                rows = rows
+            )
+                .onSuccess { viewModel.showMessage("Laporan PDF absensi berhasil disimpan") }
+                .onFailure { e -> viewModel.showMessage("Gagal ekspor PDF: ${e.localizedMessage}") }
+        }
+    }
+
+    val exportQrPosterPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        val ses = qrSessionForDialog ?: return@rememberLauncherForActivityResult
+        uri?.let {
+            val payload = buildAttendanceSessionQrPayload(viewModel.currentUserId, ses)
+            ExportUtils.writeAttendanceQrPosterPdf(
+                context = context,
+                uri = it,
+                appName = appConfig.appName,
+                schoolName = appConfig.schoolName,
+                gudepNumber = appConfig.gudepNumber,
+                kwarranName = appConfig.kwarranName,
+                sessionTitle = ses.topic,
+                sessionDate = DateUtils.formatDdMmYyyy(ses.date),
+                sessionFilterLabel = "${ses.reguFilter} • ${ses.classFilter}",
+                sessionCode = ses.id,
+                qrContent = payload
+            )
+                .onSuccess { viewModel.showMessage("Poster QR Absensi PDF siap dicetak!") }
+                .onFailure { e -> viewModel.showMessage("Gagal menyimpan poster QR: ${e.localizedMessage}") }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        BaristamaSegmentedTabs(
+            tabs = listOf(
+                PillTabItem(
+                    label = if (editingSessionId.isBlank()) "Absensi & Monitor QR" else "Edit Sesi",
+                    icon = Icons.Rounded.FactCheck,
+                    testTag = "attendance_entry_tab"
+                ),
+                PillTabItem(
+                    label = "Riwayat (${sessions.size})",
+                    icon = Icons.Rounded.History,
+                    testTag = "attendance_history_tab"
+                )
+            ),
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        )
+
+        if (selectedTab == 0) {
+            val hadirCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.ALPA) == AttendanceStatus.HADIR }
+            val alpaCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.ALPA) == AttendanceStatus.ALPA }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = date,
+                                onValueChange = { date = it },
+                                label = { Text("Tanggal Latihan (DD-MM-YYYY)") },
+                                placeholder = { Text("Contoh: ${DateUtils.todayDdMmYyyy()}") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = topic,
+                                onValueChange = { topic = it },
+                                label = { Text("Materi Latihan") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                reguChoices.forEach { r ->
+                                    FilterChip(selected = reguFilter == r, onClick = { reguFilter = r }, label = { Text(r) })
+                                }
+                                listOf("Kelas 4", "Kelas 5", "Kelas 6").forEach { c ->
+                                    FilterChip(
+                                        selected = classFilter == c,
+                                        onClick = { classFilter = if (classFilter == c) "Semua" else c },
+                                        label = { Text(c) }
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val normalizedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
+                                        date = normalizedDate
+                                        val sesDraft = AttendanceSession(
+                                            id = editingSessionId,
+                                            date = normalizedDate,
+                                            topic = topic.trim().ifBlank { "Latihan Rutin ${appConfig.appName}" },
+                                            reguFilter = reguFilter,
+                                            classFilter = classFilter,
+                                            createdBy = viewModel.activePortalName.value
+                                        )
+                                        viewModel.createOrGetAttendanceSessionForQr(sesDraft) { readySession ->
+                                            editingSessionId = readySession.id
+                                            qrSessionForDialog = readySession
+                                        }
+                                    },
+                                    enabled = topic.trim().length >= 2,
+                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                    modifier = Modifier.testTag("generate_printable_qr_button")
+                                ) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("QR Absensi (Cetak)")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        filteredMembers.forEach { m -> draftStatuses[m.id] = AttendanceStatus.ALPA }
+                                        viewModel.showMessage("Semua anggota diatur ALPA")
+                                    },
+                                    modifier = Modifier.testTag("mark_all_alpa_button")
+                                ) {
+                                    Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Semua Alpa")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        filteredMembers.forEach { m -> draftStatuses[m.id] = AttendanceStatus.HADIR }
+                                        viewModel.showMessage("Semua anggota ditandai Hadir")
+                                    },
+                                    modifier = Modifier.testTag("mark_all_present_button")
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Semua Hadir")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        editingSessionId = ""
+                                        filteredMembers.forEach { m ->
+                                            draftStatuses[m.id] = AttendanceStatus.ALPA
+                                            draftNotes[m.id] = ""
+                                        }
+                                        viewModel.showMessage("Form absensi direset ke Alpa")
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Reset")
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        val formattedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
+                                        date = formattedDate
+                                        val effectiveSessionId = editingSessionId.ifBlank {
+                                            liveQrRecords.firstOrNull()?.sessionId.orEmpty()
+                                        }
+                                        val session = AttendanceSession(
+                                            id = effectiveSessionId,
+                                            date = formattedDate,
+                                            topic = topic,
+                                            reguFilter = reguFilter,
+                                            classFilter = classFilter,
+                                            createdBy = viewModel.activePortalName.value
+                                        )
+                                        val records = filteredMembers.map { m ->
+                                            val existingId = if (effectiveSessionId.isNotBlank()) "${effectiveSessionId}_${m.id}" else ""
+                                            AttendanceRecord(
+                                                id = existingId,
+                                                sessionId = effectiveSessionId,
+                                                memberId = m.id,
+                                                date = formattedDate,
+                                                status = (draftStatuses[m.id] ?: AttendanceStatus.ALPA).name,
+                                                note = draftNotes[m.id].orEmpty()
+                                            )
+                                        }
+                                        viewModel.saveAttendanceSession(session, records)
+                                        editingSessionId = ""
+                                    },
+                                    enabled = filteredMembers.isNotEmpty() && topic.trim().length >= 2,
+                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("save_attendance_button")
+                                ) {
+                                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Simpan Absensi")
+                                }
+                                OutlinedButton(
+                                    onClick = { exportPdfLauncher.launch("Rekap_Absensi_${DateUtils.formatDdMmYyyy(date)}.pdf") },
+                                    enabled = filteredMembers.isNotEmpty()
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Unduh Rekap PDF")
+                                }
+                                OutlinedButton(
+                                    onClick = { exportCsvLauncher.launch("Rekap_Absensi_${DateUtils.formatDdMmYyyy(date)}.csv") },
+                                    enabled = filteredMembers.isNotEmpty()
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = "Unduh Rekap Excel")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Monitor Live Presensi Masuk dari Scan QR Siswa
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = StatusHadirContainer.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, StatusHadir.copy(alpha = 0.35f))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Sensors, contentDescription = null, tint = StatusHadir, modifier = Modifier.size(20.dp))
+                                    Column {
+                                        Text("Pantau Presensi Masuk (Live)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "Default ALPA • Hadir: $hadirCount • Alpa: $alpaCount • Scan QR: ${liveQrRecords.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Surface(color = StatusHadir, shape = RoundedCornerShape(999.dp)) {
+                                    Text(
+                                        text = "$hadirCount/${filteredMembers.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            if (liveQrRecords.isEmpty()) {
+                                Text(
+                                    text = "Belum ada presensi QR yang masuk untuk sesi ini. Klik 'QR Absensi (Cetak)' lalu tempelkan QR untuk dipindai siswa.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                val memberLookup = members.associateBy { it.id }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    liveQrRecords.forEach { rec ->
+                                        val studentName = memberLookup[rec.memberId]?.fullName ?: rec.note.removePrefix("Hadir via Scan QR").trim(' ', '(', ')').ifBlank { rec.memberId }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, StatusHadir.copy(alpha = 0.4f))
+                                        ) {
+                                            Text(
+                                                text = "✓ $studentName",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = StatusHadir,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (filteredMembers.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.FactCheck,
+                            title = "Belum ada anggota aktif",
+                            subtitle = "Tambahkan anggota di menu Data Anggota terlebih dahulu untuk mulai mencatat absensi."
+                        )
+                    }
+                } else {
+                    items(filteredMembers, key = { it.id }) { member ->
+                        val status = draftStatuses[member.id] ?: AttendanceStatus.ALPA
+                        val note = draftNotes[member.id].orEmpty()
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(member.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${member.nia} • ${member.className} • ${member.regu}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    AttendanceStatusPill(status)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AttendanceStatus.entries.forEach { st ->
+                                        val stColor = when (st) {
+                                            AttendanceStatus.HADIR -> StatusHadir
+                                            AttendanceStatus.IZIN -> StatusIzin
+                                            AttendanceStatus.SAKIT -> StatusSakit
+                                            AttendanceStatus.ALPA -> StatusAlpa
+                                        }
+                                        FilterChip(
+                                            selected = status == st,
+                                            onClick = { draftStatuses[member.id] = st },
+                                            label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = stColor.copy(alpha = 0.16f),
+                                                selectedLabelColor = stColor
+                                            )
+                                        )
+                                    }
+                                }
+                                if (status != AttendanceStatus.HADIR || note.isNotBlank()) {
+                                    OutlinedTextField(
+                                        value = note,
+                                        onValueChange = { draftNotes[member.id] = it },
+                                        label = { Text(if (status == AttendanceStatus.HADIR) "Keterangan Presensi" else "Catatan ketidakhadiran") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            val memberLookup = remember(members) { members.associateBy { it.id } }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (sessions.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.History,
+                            title = "Belum ada riwayat absensi",
+                            subtitle = "Sesi absensi yang Anda simpan akan muncul di tab ini."
+                        )
+                    }
+                } else {
+                    items(sessions, key = { it.id }) { session ->
+                        val sesRecs = allRecords.filter { it.sessionId == session.id }
+                        val h = sesRecs.count { it.attendanceStatus == AttendanceStatus.HADIR }
+                        val iz = sesRecs.count { it.attendanceStatus == AttendanceStatus.IZIN }
+                        val sk = sesRecs.count { it.attendanceStatus == AttendanceStatus.SAKIT }
+                        val al = sesRecs.count { it.attendanceStatus == AttendanceStatus.ALPA }
+                        val qrCheckIns = sesRecs.filter { it.attendanceStatus == AttendanceStatus.HADIR }
+
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(session.topic, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${DateUtils.formatDdMmYyyy(session.date)} • Pembina: ${session.createdBy}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { qrSessionForDialog = session }) {
+                                        Icon(Icons.Rounded.QrCode2, contentDescription = "Cetak QR Sesi", tint = primaryColor)
+                                    }
+                                    IconButton(onClick = {
+                                        editingSessionId = session.id
+                                        date = DateUtils.formatDdMmYyyy(session.date)
+                                        topic = session.topic
+                                        reguFilter = session.reguFilter
+                                        classFilter = session.classFilter
+                                        members.forEach { m -> draftStatuses[m.id] = AttendanceStatus.ALPA }
+                                        sesRecs.forEach { rec ->
+                                            draftStatuses[rec.memberId] = rec.attendanceStatus
+                                            draftNotes[rec.memberId] = rec.note
+                                        }
+                                        selectedTab = 0
+                                    }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit Riwayat")
+                                    }
+                                    IconButton(onClick = { viewModel.deleteAttendanceSession(session.id) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus Riwayat", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                                HorizontalDivider()
+                                Text(
+                                    text = "Hadir: $h  •  Izin: $iz  •  Sakit: $sk  •  Alpa: $al",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = primaryColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (qrCheckIns.isNotEmpty()) {
+                                    Text(
+                                        text = "Hadir: ${qrCheckIns.joinToString(", ") { memberLookup[it.memberId]?.fullName ?: it.memberId }}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    qrSessionForDialog?.let { ses ->
+        val qrPayload = remember(ses.id, viewModel.currentUserId) {
+            buildAttendanceSessionQrPayload(viewModel.currentUserId, ses)
+        }
+        AdminPrintableQrDialog(
+            appConfig = appConfig,
+            session = ses.copy(date = DateUtils.formatDdMmYyyy(ses.date)),
+            qrPayload = qrPayload,
+            onPrintNow = {
+                ExportUtils.printAttendanceQrPoster(
+                    context = context,
+                    appName = appConfig.appName,
+                    schoolName = appConfig.schoolName,
+                    gudepNumber = appConfig.gudepNumber,
+                    kwarranName = appConfig.kwarranName,
+                    sessionTitle = ses.topic,
+                    sessionDate = DateUtils.formatDdMmYyyy(ses.date),
+                    sessionFilterLabel = "${ses.reguFilter} • ${ses.classFilter}",
+                    sessionCode = ses.id,
+                    qrContent = qrPayload
+                ).onFailure { err ->
+                    viewModel.showMessage("Gagal mencetak: ${err.localizedMessage}")
+                }
+            },
+            onExportPdf = {
+                exportQrPosterPdfLauncher.launch("QR_Presensi_${DateUtils.formatDdMmYyyy(ses.date)}.pdf")
+            },
+            onDismiss = { qrSessionForDialog = null }
+        )
+    }
+}

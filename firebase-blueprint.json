@@ -1,0 +1,375 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized system administrator record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root workspace metadata for a signed-in Google user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "workspaceInitialized": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "workspaceInitialized", "createdAt", "updatedAt"]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Role-based Gudep portal account (ADMIN, PEMBINA, ANGGOTA)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "PEMBINA", "ANGGOTA"] },
+        "linkedMemberId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "pinCode", "fullName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "MemberLogin": {
+      "title": "MemberLogin",
+      "description": "SHA-256 keyed online lookup record enabling PIN-based member login across devices",
+      "type": "object",
+      "properties": {
+        "hostUserId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "username": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "PEMBINA", "ANGGOTA"] },
+        "linkedMemberId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostUserId", "staffId", "username", "fullName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "ScoutMember": {
+      "title": "ScoutMember",
+      "description": "Scout member profile for SDN Kencana Indah 02",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "nia": { "type": "string" },
+        "fullName": { "type": "string" },
+        "gender": { "type": "string", "enum": ["Putra", "Putri"] },
+        "birthPlace": { "type": "string" },
+        "birthDate": { "type": "string" },
+        "className": { "type": "string" },
+        "regu": { "type": "string", "enum": ["Meong Congkok", "Bougenville"] },
+        "roleInRegu": { "type": "string" },
+        "address": { "type": "string" },
+        "parentName": { "type": "string" },
+        "parentPhone": { "type": "string" },
+        "joinDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["Aktif", "Tidak Aktif", "Alumni"] },
+        "photoUri": { "type": "string" },
+        "qrCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "nia", "fullName", "gender", "className", "regu", "roleInRegu", "status", "qrCode", "createdAt", "updatedAt"]
+    },
+    "AttendanceSession": {
+      "title": "AttendanceSession",
+      "description": "Scout training attendance session",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "date": { "type": "string" },
+        "topic": { "type": "string" },
+        "reguFilter": { "type": "string" },
+        "classFilter": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "topic", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Individual member attendance record for a session",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "memberId": { "type": "string" },
+        "date": { "type": "string" },
+        "status": { "type": "string", "enum": ["HADIR", "IZIN", "SAKIT", "ALPA"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sessionId", "memberId", "date", "status", "createdAt", "updatedAt"]
+    },
+    "LearningMaterial": {
+      "title": "LearningMaterial",
+      "description": "Scout Learning Center material item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "objectives": { "type": "string" },
+        "content": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "description", "objectives", "content", "completed", "createdBy", "createdAt", "updatedAt"]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "Interactive scout quiz question",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "questionType": { "type": "string" },
+        "prompt": { "type": "string" },
+        "options": { "type": "array" },
+        "correctAnswer": { "type": "string" },
+        "explanation": { "type": "string" },
+        "symbolHint": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "questionType", "prompt", "options", "correctAnswer", "explanation", "createdAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Completed scout quiz score record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "participantName": { "type": "string" },
+        "category": { "type": "string" },
+        "score": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "participantName", "category", "score", "totalQuestions", "durationSeconds", "createdAt"]
+    },
+    "AgendaEvent": {
+      "title": "AgendaEvent",
+      "description": "Scout calendar agenda item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "location": { "type": "string" },
+        "description": { "type": "string" },
+        "picName": { "type": "string" },
+        "participants": { "type": "string" },
+        "equipment": { "type": "string" },
+        "status": { "type": "string" },
+        "reminderEnabled": { "type": "boolean" },
+        "documentationNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "date", "time", "location", "picName", "status", "reminderEnabled", "createdAt", "updatedAt"]
+    },
+    "MemberAssessment": {
+      "title": "MemberAssessment",
+      "description": "Member character, knowledge, and skill evaluation (1-4)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberId": { "type": "string" },
+        "date": { "type": "string" },
+        "periodLabel": { "type": "string" },
+        "characterScores": { "type": "object" },
+        "knowledgeScores": { "type": "object" },
+        "skillScores": { "type": "object" },
+        "averageScore": { "type": "number" },
+        "coachNotes": { "type": "string" },
+        "evaluatorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberId", "date", "periodLabel", "characterScores", "knowledgeScores", "skillScores", "averageScore", "evaluatorName", "createdAt", "updatedAt"]
+    },
+    "Achievement": {
+      "title": "Achievement",
+      "description": "Baristama scout competition achievement and award",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "level": { "type": "string" },
+        "date": { "type": "string" },
+        "participantOrRegu": { "type": "string" },
+        "competitionCategory": { "type": "string" },
+        "rank": { "type": "string" },
+        "description": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "certificateNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "level", "date", "participantOrRegu", "competitionCategory", "rank", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Scout equipment inventory item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "availableQty": { "type": "integer" },
+        "condition": { "type": "string" },
+        "purchaseDate": { "type": "string" },
+        "storageLocation": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "quantity", "availableQty", "condition", "storageLocation", "createdAt", "updatedAt"]
+    },
+    "InventoryTransaction": {
+      "title": "InventoryTransaction",
+      "description": "Equipment stock in/out and loan history record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "txType": { "type": "string", "enum": ["MASUK", "KELUAR", "PINJAM", "KEMBALI"] },
+        "quantity": { "type": "integer" },
+        "borrowerOrNote": { "type": "string" },
+        "date": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemId", "itemName", "txType", "quantity", "date", "createdAt"]
+    },
+    "GalleryPhoto": {
+      "title": "GalleryPhoto",
+      "description": "Scout activity photo gallery entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "date": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "presetKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "date", "category", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Scout leader announcement",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "author": { "type": "string" },
+        "date": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "body", "author", "date", "pinned", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role grants"
+    },
+    "/memberLogins/{loginKey}": {
+      "schema": { "$ref": "#/entities/MemberLogin" },
+      "description": "SHA-256 keyed lookup index for online student/pembina username+PIN login"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Signed-in user workspace metadata"
+    },
+    "/users/{userId}/staffAccounts/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Portal accounts for Admin, Pembina, and Anggota"
+    },
+    "/users/{userId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/ScoutMember" },
+      "description": "Scout members data"
+    },
+    "/users/{userId}/attendanceSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AttendanceSession" },
+      "description": "Scout training attendance sessions"
+    },
+    "/users/{userId}/attendanceRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Per-member attendance records"
+    },
+    "/users/{userId}/learningMaterials/{materialId}": {
+      "schema": { "$ref": "#/entities/LearningMaterial" },
+      "description": "Scout Learning Center digital materials"
+    },
+    "/users/{userId}/quizQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestion" },
+      "description": "Interactive quiz questions"
+    },
+    "/users/{userId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Quiz attempt results and leaderboard"
+    },
+    "/users/{userId}/agendaEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/AgendaEvent" },
+      "description": "Scout calendar and agenda events"
+    },
+    "/users/{userId}/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/MemberAssessment" },
+      "description": "Member holistic evaluations"
+    },
+    "/users/{userId}/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/Achievement" },
+      "description": "Scout achievements and trophies"
+    },
+    "/users/{userId}/inventoryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Scout equipment inventory items"
+    },
+    "/users/{userId}/inventoryTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/InventoryTransaction" },
+      "description": "Inventory stock and borrowing transactions"
+    },
+    "/users/{userId}/galleryPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/GalleryPhoto" },
+      "description": "Activity documentation gallery"
+    },
+    "/users/{userId}/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Coach announcements"
+    }
+  }
+}

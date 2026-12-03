@@ -1,0 +1,6 @@
+{
+  "name": "Baristama",
+  "description": "Baristama Scout Management System for SDN Kencana Indah 02 (Gudep 22.119-22.120, Kwarran Rancaekek)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
