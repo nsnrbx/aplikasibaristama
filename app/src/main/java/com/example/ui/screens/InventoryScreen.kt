@@ -62,11 +62,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppRole
+import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.InventoryItem
-import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.BaristamaSegmentedTabs
+import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
@@ -81,15 +84,6 @@ import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.util.DateUtils
 import com.example.util.ExportUtils
-
-private val INVENTORY_CATEGORIES = listOf(
-    "Semua",
-    "Perlengkapan perkemahan",
-    "Perlengkapan latihan",
-    "Perlengkapan upacara",
-    "Peralatan P3K",
-    "Perlengkapan administrasi"
-)
 
 private val INVENTORY_CONDITIONS = listOf("Baik", "Perlu Perawatan", "Rusak Ringan")
 
@@ -124,14 +118,23 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
     val items = (inventoryState as? UiState.Success)?.data.orEmpty().sortedBy { it.name }
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty().sortedByDescending { DateUtils.toSortableKey(it.date) }
 
+    val inventoryCategories = appConfig.resolvedInventoryCategories
+    val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf("Semua") }
     var editingItem by remember { mutableStateOf<InventoryItem?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
+    var showEditTabsDialog by remember { mutableStateOf(false) }
     var txTargetItem by remember { mutableStateOf<InventoryItem?>(null) }
 
+    LaunchedEffect(inventoryCategories) {
+        if (selectedCategory != "Semua" && selectedCategory !in inventoryCategories) {
+            selectedCategory = "Semua"
+        }
+    }
+
     val filteredItems = remember(items, selectedCategory) {
-        if (selectedCategory == "Semua") items else items.filter { it.category == selectedCategory }
+        if (selectedCategory == "Semua") items else items.filter { it.category.equals(selectedCategory, ignoreCase = true) }
     }
 
     val totalUnits = items.sumOf { it.quantity }
@@ -252,10 +255,13 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
 
                 if (selectedTab == 0) {
                     item {
-                        BaristamaScrollableTabs(
-                            tabs = INVENTORY_CATEGORIES.map { PillTabItem(it) },
-                            selectedIndex = INVENTORY_CATEGORIES.indexOf(selectedCategory).coerceAtLeast(0),
-                            onSelect = { selectedCategory = INVENTORY_CATEGORIES[it] }
+                        EditableCategoryTabSection(
+                            title = "Kelompok Perlengkapan",
+                            categories = inventoryCategories,
+                            selectedCategory = selectedCategory,
+                            canEditTabs = canEditTabs,
+                            onSelectCategory = { selectedCategory = it },
+                            onEditTabsClick = { showEditTabsDialog = true }
                         )
                     }
 
@@ -464,10 +470,26 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
     if (showFormDialog) {
         InventoryFormDialog(
             initial = editingItem,
+            categories = inventoryCategories,
             onDismiss = { showFormDialog = false },
             onSave = { item ->
                 viewModel.saveInventoryItem(item)
                 showFormDialog = false
+            }
+        )
+    }
+
+    if (showEditTabsDialog && canEditTabs) {
+        CategoryTabsEditorDialog(
+            title = "Sunting Pengelompokan Inventaris",
+            subtitle = "Ubah nama, tambah, atau hapus sub judul kelompok perlengkapan gudep.",
+            currentCategories = inventoryCategories,
+            defaultCategories = BaristamaAppConfig.DEFAULT_INVENTORY_CATEGORIES,
+            onDismiss = { showEditTabsDialog = false },
+            onSave = { newCats, renames ->
+                renames[selectedCategory]?.let { selectedCategory = it }
+                viewModel.updateCategoryTabs("INVENTORY", newCats, renames)
+                showEditTabsDialog = false
             }
         )
     }
@@ -487,11 +509,18 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
 @Composable
 private fun InventoryFormDialog(
     initial: InventoryItem?,
+    categories: List<String>,
     onDismiss: () -> Unit,
     onSave: (InventoryItem) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
-    var category by remember { mutableStateOf(initial?.category ?: INVENTORY_CATEGORIES[1]) }
+    var category by remember {
+        mutableStateOf(
+            initial?.category?.takeIf { it in categories }
+                ?: categories.firstOrNull()
+                ?: BaristamaAppConfig.DEFAULT_INVENTORY_CATEGORIES.first()
+        )
+    }
     var quantityText by remember { mutableStateOf((initial?.quantity ?: 1L).toString()) }
     var availableText by remember { mutableStateOf((initial?.availableQty ?: initial?.quantity ?: 1L).toString()) }
     var condition by remember { mutableStateOf(initial?.condition ?: "Baik") }
@@ -527,7 +556,7 @@ private fun InventoryFormDialog(
                 SimpleDropdownField(
                     label = "Kategori",
                     value = category,
-                    options = INVENTORY_CATEGORIES.drop(1),
+                    options = categories,
                     onSelected = { category = it }
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -248,6 +248,44 @@ class BaristamaRepository(
         }
     }
 
+    suspend fun migrateCategoryNames(
+        collectionName: String,
+        renames: Map<String, String>
+    ): Result<Unit> {
+        if (renames.isEmpty()) return Result.success(Unit)
+        return try {
+            val uid = requireUserId()
+            val colRef = userDoc(uid).collection(collectionName)
+            val snap = colRef.get().await()
+            val updates = snap.documents.mapNotNull { doc ->
+                val currentCat = doc.getString("category").orEmpty()
+                val newCat = renames[currentCat]
+                if (!newCat.isNullOrBlank() && newCat != currentCat) {
+                    doc.reference to newCat
+                } else null
+            }
+            updates.chunked(300).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (ref, newCat) ->
+                    batch.update(
+                        ref,
+                        mapOf(
+                            "category" to newCat,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/$collectionName")
+            Result.failure(e)
+        }
+    }
+
     suspend fun ensureWorkspaceSeeded(
         uid: String,
         displayName: String,

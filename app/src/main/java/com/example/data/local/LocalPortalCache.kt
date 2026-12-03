@@ -719,6 +719,15 @@ private fun BaristamaAppConfig.toJsonObject(): JSONObject = JSONObject().apply {
     put("studentAllowAchievements", studentAllowAchievements)
     put("studentAllowGallery", studentAllowGallery)
     put("studentAllowQrCard", studentAllowQrCard)
+    put("learningCategories", JSONArray(resolvedLearningCategories))
+    put("quizCategories", JSONArray(resolvedQuizCategories))
+    put("agendaCategories", JSONArray(resolvedAgendaCategories))
+    put("inventoryCategories", JSONArray(resolvedInventoryCategories))
+}
+
+private fun JSONArray?.toStringList(): List<String> {
+    if (this == null) return emptyList()
+    return List(length()) { i -> optString(i).trim() }.filter { it.isNotBlank() }
 }
 
 private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
@@ -748,6 +757,10 @@ private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
         studentAllowAssessment = optBoolean("studentAllowAssessment", true),
         studentAllowAchievements = optBoolean("studentAllowAchievements", true),
         studentAllowGallery = optBoolean("studentAllowGallery", true),
-        studentAllowQrCard = optBoolean("studentAllowQrCard", true)
+        studentAllowQrCard = optBoolean("studentAllowQrCard", true),
+        learningCategories = optJSONArray("learningCategories").toStringList(),
+        quizCategories = optJSONArray("quizCategories").toStringList(),
+        agendaCategories = optJSONArray("agendaCategories").toStringList(),
+        inventoryCategories = optJSONArray("inventoryCategories").toStringList()
     )
 }

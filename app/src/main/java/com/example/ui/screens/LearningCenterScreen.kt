@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -7,8 +10,11 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,7 +43,6 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -45,7 +50,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -70,6 +75,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,29 +91,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AppRole
+import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.LearningMaterial
-import com.example.ui.components.BaristamaScrollableTabs
-import com.example.ui.components.BaristamaSegmentedTabs
+import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.PillTabItem
 import com.example.ui.components.ScoutSymbolIllustration
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.StatusHadir
-import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.Dispatchers
@@ -115,15 +121,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
-
-private val learningCategories = listOf(
-    "Semua",
-    "A. Pengetahuan Kepramukaan",
-    "B. Keterampilan Kepramukaan",
-    "C. Pengetahuan Umum",
-    "D. Kesehatan dan Keselamatan",
-    "E. Pendidikan Karakter"
-)
 
 @Composable
 fun LearningCenterScreen(
@@ -137,26 +134,36 @@ fun LearningCenterScreen(
     val materialsState by viewModel.materialsState.collectAsStateWithLifecycle()
     val materials = (materialsState as? UiState.Success)?.data.orEmpty()
 
-    var statusTab by remember { mutableIntStateOf(0) } // 0 = Semua, 1 = Selesai, 2 = Belum
+    val learningCategories = appConfig.resolvedLearningCategories
     var selectedCategory by remember { mutableStateOf("Semua") }
     var viewingMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var pdfReaderMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var editingMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
+    var showEditTabsDialog by remember { mutableStateOf(false) }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
-    val completedCount = materials.count { it.completed }
-    val pendingCount = (materials.size - completedCount).coerceAtLeast(0)
+    val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
 
-    val filtered = remember(materials, selectedCategory, statusTab) {
-        materials.filter { mat ->
-            val matchCat = selectedCategory == "Semua" || mat.category == selectedCategory
-            val matchStatus = when (statusTab) {
-                1 -> mat.completed
-                2 -> !mat.completed
-                else -> true
-            }
-            matchCat && matchStatus
+    LaunchedEffect(learningCategories) {
+        if (selectedCategory != "Semua" && selectedCategory !in learningCategories) {
+            selectedCategory = "Semua"
+        }
+    }
+
+    val countsByCategory = remember(materials, learningCategories) {
+        val map = learningCategories.associateWith { 0 }.toMutableMap()
+        materials.forEach { m ->
+            map[m.category] = (map[m.category] ?: 0) + 1
+        }
+        map
+    }
+
+    val filtered = remember(materials, selectedCategory) {
+        if (selectedCategory == "Semua") {
+            materials
+        } else {
+            materials.filter { it.category.equals(selectedCategory, ignoreCase = true) }
         }
     }
 
@@ -178,196 +185,167 @@ fun LearningCenterScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            BaristamaSegmentedTabs(
-                tabs = listOf(
-                    PillTabItem("Semua (${materials.size})"),
-                    PillTabItem("Selesai ($completedCount)"),
-                    PillTabItem("Belum ($pendingCount)")
-                ),
-                selectedIndex = statusTab,
-                onSelect = { statusTab = it },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    Card(
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val learningHeaderModel = remember(appConfig.customLearningImageUri) {
-                                decodePhotoModel(appConfig.customLearningImageUri)
-                            }
-                            if (learningHeaderModel != null) {
-                                AsyncImage(
-                                    model = learningHeaderModel,
-                                    contentDescription = "Pusat Belajar ${appConfig.appName}",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(140.dp)
-                                        .clip(RoundedCornerShape(14.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_scout_learning),
-                                    contentDescription = "Pusat Belajar ${appConfig.appName}",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(140.dp)
-                                        .clip(RoundedCornerShape(14.dp)),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                            SectionHeader(
-                                title = "Pusat Belajar ${appConfig.appName}",
-                                subtitle = "$completedCount dari ${materials.size} materi selesai dipelajari • Dokumen PDF dibaca langsung di aplikasi"
+            item {
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val learningHeaderModel = remember(appConfig.customLearningImageUri) {
+                            decodePhotoModel(appConfig.customLearningImageUri)
+                        }
+                        if (learningHeaderModel != null) {
+                            AsyncImage(
+                                model = learningHeaderModel,
+                                contentDescription = "Pusat Belajar ${appConfig.appName}",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop
                             )
-                            if (appConfig.studentAllowQuiz || canEdit) {
-                                FilledTonalButton(onClick = onOpenQuiz, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Rounded.Quiz, contentDescription = null)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Buka Kuis & Latihan Soal Kepramukaan")
-                                }
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_scout_learning),
+                                contentDescription = "Pusat Belajar ${appConfig.appName}",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(140.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        SectionHeader(
+                            title = "Pusat Belajar ${appConfig.appName}",
+                            subtitle = "${materials.size} bahan ajar tersedia • Dokumen PDF dibaca aman di aplikasi"
+                        )
+                        if (appConfig.studentAllowQuiz || canEdit) {
+                            FilledTonalButton(onClick = onOpenQuiz, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Rounded.Quiz, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Buka Kuis & Latihan Soal Kepramukaan")
                             }
                         }
                     }
                 }
+            }
 
+            item {
+                EditableCategoryTabSection(
+                    title = "Kategori Bahan Ajar",
+                    categories = learningCategories,
+                    selectedCategory = selectedCategory,
+                    canEditTabs = canEditTabs,
+                    onSelectCategory = { selectedCategory = it },
+                    onEditTabsClick = { showEditTabsDialog = true },
+                    countsByCategory = countsByCategory
+                )
+            }
+
+            if (filtered.isEmpty()) {
                 item {
-                    BaristamaScrollableTabs(
-                        tabs = learningCategories.map { PillTabItem(it) },
-                        selectedIndex = learningCategories.indexOf(selectedCategory).coerceAtLeast(0),
-                        onSelect = { selectedCategory = learningCategories[it] }
+                    EmptyStatePanel(
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        title = "Belum ada materi di tab ini",
+                        subtitle = if (canEdit) {
+                            "Admin atau Pembina dapat mengunggah materi PDF atau teks melalui tombol +."
+                        } else {
+                            "Pilih kategori lain untuk membaca materi kepramukaan."
+                        }
                     )
                 }
-
-                if (filtered.isEmpty()) {
-                    item {
-                        EmptyStatePanel(
-                            icon = Icons.AutoMirrored.Rounded.MenuBook,
-                            title = "Belum ada materi di tab ini",
-                            subtitle = if (canEdit) "Admin atau Pembina dapat mengunggah materi PDF atau teks melalui tombol +." else "Pilih kategori atau tab lain untuk membaca materi kepramukaan."
-                        )
-                    }
-                } else {
-                    items(filtered, key = { it.id }) { mat ->
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (mat.hasPdf && mat.content.startsWith("Materi PDF:", ignoreCase = true)) {
-                                        pdfReaderMaterial = mat
-                                    } else {
-                                        viewingMaterial = mat
-                                    }
-                                },
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
-                                        Text(
-                                            text = mat.category,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ScoutOnGoldContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        if (mat.hasPdf) {
-                                            Surface(color = primaryColor.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(12.dp), tint = primaryColor)
-                                                    Text(
-                                                        text = if (mat.pdfPageCount > 0) "PDF ${mat.pdfPageCount} hlm" else "PDF",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = primaryColor,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Surface(
-                                            color = if (mat.completed) StatusHadirContainer else MaterialTheme.colorScheme.surfaceContainer,
-                                            shape = RoundedCornerShape(6.dp)
+            } else {
+                items(filtered, key = { it.id }) { mat ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(spring())
+                            .clickable {
+                                if (mat.hasPdf && mat.content.startsWith("Materi PDF:", ignoreCase = true)) {
+                                    pdfReaderMaterial = mat
+                                } else {
+                                    viewingMaterial = mat
+                                }
+                            },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(8.dp)) {
+                                    Text(
+                                        text = mat.category,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ScoutOnGoldContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                if (mat.hasPdf) {
+                                    Surface(color = primaryColor.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
+                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(13.dp), tint = primaryColor)
                                             Text(
-                                                text = if (mat.completed) "Selesai" else "Belum Selesai",
+                                                text = if (mat.pdfPageCount > 0) "PDF ${mat.pdfPageCount} hlm" else "PDF",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (mat.completed) StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                color = primaryColor,
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
                                 }
-                                Text(mat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text(mat.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (mat.hasPdf) {
-                                    FilledTonalButton(
-                                        onClick = { pdfReaderMaterial = mat },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Baca Materi PDF di Aplikasi (${mat.pdfFileName})")
-                                    }
+                            }
+                            Text(mat.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(mat.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (mat.hasPdf) {
+                                FilledTonalButton(
+                                    onClick = { pdfReaderMaterial = mat },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Baca Materi PDF di Aplikasi (${mat.pdfFileName})")
                                 }
+                            }
+                            if (canEdit) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.End,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    TextButton(onClick = { viewModel.toggleMaterialCompleted(mat) }) {
-                                        Icon(
-                                            if (mat.completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                            contentDescription = null,
-                                            tint = if (mat.completed) StatusHadir else primaryColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (mat.completed) "Selesai" else "Tandai Selesai")
+                                    IconButton(onClick = {
+                                        editingMaterial = mat
+                                        showFormDialog = true
+                                    }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit Materi")
                                     }
-                                    if (canEdit) {
-                                        Row {
-                                            IconButton(onClick = {
-                                                editingMaterial = mat
-                                                showFormDialog = true
-                                            }) {
-                                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Materi")
-                                            }
-                                            IconButton(onClick = { viewModel.deleteLearningMaterial(mat.id) }) {
-                                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus Materi", tint = MaterialTheme.colorScheme.error)
-                                            }
-                                        }
+                                    IconButton(onClick = { viewModel.deleteLearningMaterial(mat.id) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus Materi", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
                         }
                     }
                 }
-                item { Spacer(Modifier.height(72.dp)) }
             }
+            item { Spacer(Modifier.height(72.dp)) }
         }
     }
 
@@ -420,26 +398,20 @@ fun LearningCenterScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.toggleMaterialCompleted(mat)
-                        viewingMaterial = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
-                ) {
-                    Text(if (mat.completed) "Buka Kembali" else "Tandai Selesai")
+                if (appConfig.studentAllowQuiz || canEdit) {
+                    Button(
+                        onClick = {
+                            viewingMaterial = null
+                            onOpenQuiz()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
+                    ) {
+                        Text("Latihan Kuis")
+                    }
                 }
             },
             dismissButton = {
-                Row {
-                    if (appConfig.studentAllowQuiz || canEdit) {
-                        TextButton(onClick = {
-                            viewingMaterial = null
-                            onOpenQuiz()
-                        }) { Text("Latihan Kuis") }
-                    }
-                    TextButton(onClick = { viewingMaterial = null }) { Text("Tutup") }
-                }
+                TextButton(onClick = { viewingMaterial = null }) { Text("Tutup") }
             }
         )
     }
@@ -448,10 +420,6 @@ fun LearningCenterScreen(
         SecurePdfViewerDialog(
             material = mat,
             viewModel = viewModel,
-            onMarkDone = {
-                viewModel.toggleMaterialCompleted(mat)
-                pdfReaderMaterial = null
-            },
             onDismiss = { pdfReaderMaterial = null }
         )
     }
@@ -459,7 +427,13 @@ fun LearningCenterScreen(
     if (showFormDialog) {
         val scope = rememberCoroutineScope()
         var title by remember { mutableStateOf(editingMaterial?.title ?: "") }
-        var category by remember { mutableStateOf(editingMaterial?.category ?: learningCategories[1]) }
+        var category by remember {
+            mutableStateOf(
+                editingMaterial?.category?.takeIf { it in learningCategories }
+                    ?: learningCategories.firstOrNull()
+                    ?: BaristamaAppConfig.DEFAULT_LEARNING_CATEGORIES.first()
+            )
+        }
         var description by remember { mutableStateOf(editingMaterial?.description ?: "") }
         var objectives by remember { mutableStateOf(editingMaterial?.objectives ?: "") }
         var content by remember { mutableStateOf(editingMaterial?.content ?: "") }
@@ -517,7 +491,7 @@ fun LearningCenterScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Judul Materi") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    SimpleDropdownField("Kategori", category, learningCategories.drop(1)) { category = it }
+                    SimpleDropdownField("Kategori", category, learningCategories) { category = it }
 
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -526,9 +500,9 @@ fun LearningCenterScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Lampiran Materi PDF (View-Only untuk Siswa)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Lampiran Materi PDF (View-Only & Anti-Screenshot)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Siswa hanya bisa membaca PDF langsung di Baristama dan tidak dapat mengunduhnya.",
+                                text = "Siswa hanya bisa membaca PDF langsung di Baristama, tidak dapat mengunduh maupun mengambil tangkapan layar.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -609,13 +583,27 @@ fun LearningCenterScreen(
             }
         )
     }
+
+    if (showEditTabsDialog && canEditTabs) {
+        CategoryTabsEditorDialog(
+            title = "Sunting Tab Pusat Belajar",
+            subtitle = "Ubah nama, tambah, atau hapus kategori tab bahan ajar. Materi lama otomatis mengikuti perubahan nama tab.",
+            currentCategories = learningCategories,
+            defaultCategories = BaristamaAppConfig.DEFAULT_LEARNING_CATEGORIES,
+            onDismiss = { showEditTabsDialog = false },
+            onSave = { newCats, renames ->
+                renames[selectedCategory]?.let { selectedCategory = it }
+                viewModel.updateCategoryTabs("LEARNING", newCats, renames)
+                showEditTabsDialog = false
+            }
+        )
+    }
 }
 
 @Composable
 private fun SecurePdfViewerDialog(
     material: LearningMaterial,
     viewModel: BaristamaViewModel,
-    onMarkDone: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -634,8 +622,18 @@ private fun SecurePdfViewerDialog(
     var pfdState by remember(material.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
     var rendererState by remember(material.id) { mutableStateOf<PdfRenderer?>(null) }
 
+    // Block screenshots & screen recording on the host Activity window while PDF reader is open
     DisposableEffect(material.id) {
+        val hostActivity = context.findHostActivity()
+        val hostWindow = hostActivity?.window
+        val hadSecureBefore = hostWindow != null &&
+            (hostWindow.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        hostWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
         onDispose {
+            if (!hadSecureBefore) {
+                hostWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
             runCatching { rendererState?.close() }
             runCatching { pfdState?.close() }
             runCatching { tempPdfFile.delete() }
@@ -694,14 +692,24 @@ private fun SecurePdfViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn
+        )
     ) {
+        // Also enforce FLAG_SECURE directly on the Dialog's underlying Window so screenshots & screen capture are blocked on all OEMs
+        val dialogView = LocalView.current
+        SideEffect {
+            val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+            dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top reader bar — strictly view-only, NO download/share/export actions
+                // Top reader bar — strictly view-only, NO download/share/export & anti-screenshot protected
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     shadowElevation = 2.dp
@@ -737,9 +745,10 @@ private fun SecurePdfViewerDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(13.dp), tint = primaryColor)
                                 Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(13.dp), tint = primaryColor)
                                 Text(
-                                    text = "Mode Baca Dalam Aplikasi • Dokumen Tidak Dapat Diunduh",
+                                    text = "Mode Baca Aman • Tidak Dapat Diunduh & Anti-Screenshot",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = primaryColor,
                                     fontWeight = FontWeight.SemiBold
@@ -795,7 +804,7 @@ private fun SecurePdfViewerDialog(
                     }
                 }
 
-                // Bottom navigation & zoom bar
+                // Bottom navigation & zoom bar (clean read-only controls without "Tandai Selesai")
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     shadowElevation = 4.dp
@@ -837,11 +846,8 @@ private fun SecurePdfViewerDialog(
                             }
                         }
 
-                        Button(
-                            onClick = onMarkDone,
-                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
-                        ) {
-                            Text(if (material.completed) "Selesai ✓" else "Tandai Selesai")
+                        FilledTonalButton(onClick = onDismiss) {
+                            Text("Tutup")
                         }
                     }
                 }
@@ -850,7 +856,13 @@ private fun SecurePdfViewerDialog(
     }
 }
 
-private fun resolveDocumentName(context: android.content.Context, uri: Uri): String {
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
+private fun resolveDocumentName(context: Context, uri: Uri): String {
     return runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {

@@ -52,6 +52,14 @@ service cloud.firestore {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
 
+    function isOptStringList(data, key, maxItems, maxItemLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxItems &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= maxItemLen))
+      );
+    }
+
     // 3. Entity Validation Helpers
     function isValidAdminRecord(data) {
       return isReqStr(data, 'uid', 1, 128) &&
@@ -306,6 +314,10 @@ service cloud.firestore {
              data.studentAllowAchievements is bool &&
              data.studentAllowGallery is bool &&
              data.studentAllowQrCard is bool &&
+             isOptStringList(data, 'learningCategories', 20, 100) &&
+             isOptStringList(data, 'quizCategories', 20, 100) &&
+             isOptStringList(data, 'agendaCategories', 20, 80) &&
+             isOptStringList(data, 'inventoryCategories', 20, 100) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -594,12 +606,12 @@ service cloud.firestore {
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'learningCategories', 'quizCategories', 'agendaCategories', 'inventoryCategories', 'createdAt', 'updatedAt']) &&
                          isValidAppConfig(incoming(), userId);
         allow update: if isValidId(userId) && isValidId(configId) && isValidAppConfig(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'learningCategories', 'quizCategories', 'agendaCategories', 'inventoryCategories', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin());
       }
     }

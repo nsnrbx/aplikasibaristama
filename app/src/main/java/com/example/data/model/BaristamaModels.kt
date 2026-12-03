@@ -329,7 +329,7 @@ data class QuizQuestion(
         put("prompt", prompt.trim())
         put("options", options.take(6))
         put("correctAnswer", correctAnswer.trim())
-        put("explanation", explanation.trim())
+        put("explanation", explanation.trim().ifBlank { "Jawaban benar: ${correctAnswer.trim()}" })
         if (symbolHint.isNotBlank()) put("symbolHint", symbolHint.trim())
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
@@ -341,7 +341,7 @@ data class QuizQuestion(
         put("prompt", prompt.trim())
         put("options", options.take(6))
         put("correctAnswer", correctAnswer.trim())
-        put("explanation", explanation.trim())
+        put("explanation", explanation.trim().ifBlank { "Jawaban benar: ${correctAnswer.trim()}" })
         if (symbolHint.isNotBlank()) put("symbolHint", symbolHint.trim())
         put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -700,9 +700,25 @@ data class BaristamaAppConfig(
     val studentAllowAchievements: Boolean = true,
     val studentAllowGallery: Boolean = true,
     val studentAllowQrCard: Boolean = true,
+    val learningCategories: List<String> = emptyList(),
+    val quizCategories: List<String> = emptyList(),
+    val agendaCategories: List<String> = emptyList(),
+    val inventoryCategories: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val resolvedLearningCategories: List<String>
+        get() = sanitizeCategoryList(learningCategories, DEFAULT_LEARNING_CATEGORIES)
+
+    val resolvedQuizCategories: List<String>
+        get() = sanitizeCategoryList(quizCategories, DEFAULT_QUIZ_CATEGORIES)
+
+    val resolvedAgendaCategories: List<String>
+        get() = sanitizeCategoryList(agendaCategories, DEFAULT_AGENDA_CATEGORIES)
+
+    val resolvedInventoryCategories: List<String>
+        get() = sanitizeCategoryList(inventoryCategories, DEFAULT_INVENTORY_CATEGORIES)
+
     fun toSaveMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
         put("appName", appName.trim().ifBlank { "Baristama" })
@@ -730,6 +746,10 @@ data class BaristamaAppConfig(
         put("studentAllowAchievements", studentAllowAchievements)
         put("studentAllowGallery", studentAllowGallery)
         put("studentAllowQrCard", studentAllowQrCard)
+        put("learningCategories", resolvedLearningCategories)
+        put("quizCategories", resolvedQuizCategories)
+        put("agendaCategories", resolvedAgendaCategories)
+        put("inventoryCategories", resolvedInventoryCategories)
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -760,6 +780,59 @@ data class BaristamaAppConfig(
         put("studentAllowAchievements", studentAllowAchievements)
         put("studentAllowGallery", studentAllowGallery)
         put("studentAllowQrCard", studentAllowQrCard)
+        put("learningCategories", resolvedLearningCategories)
+        put("quizCategories", resolvedQuizCategories)
+        put("agendaCategories", resolvedAgendaCategories)
+        put("inventoryCategories", resolvedInventoryCategories)
         put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    companion object {
+        val DEFAULT_LEARNING_CATEGORIES = listOf(
+            "A. Pengetahuan Kepramukaan",
+            "B. Keterampilan Kepramukaan",
+            "C. Pengetahuan Umum",
+            "D. Kesehatan dan Keselamatan",
+            "E. Pendidikan Karakter"
+        )
+
+        val DEFAULT_QUIZ_CATEGORIES = listOf(
+            "Pengetahuan kepramukaan",
+            "Semaphore",
+            "Morse",
+            "Tali-temali",
+            "PBB",
+            "Kesehatan",
+            "Wawasan kebangsaan",
+            "Pengetahuan umum"
+        )
+
+        val DEFAULT_AGENDA_CATEGORIES = listOf(
+            "Latihan rutin",
+            "Perkemahan",
+            "Jambore",
+            "Lomba tingkat",
+            "Kegiatan sosial",
+            "Seleksi regu",
+            "Pelantikan",
+            "Kegiatan kwartir",
+            "Kegiatan basis"
+        )
+
+        val DEFAULT_INVENTORY_CATEGORIES = listOf(
+            "Perlengkapan perkemahan",
+            "Perlengkapan latihan",
+            "Perlengkapan upacara",
+            "Peralatan P3K",
+            "Perlengkapan administrasi"
+        )
+
+        fun sanitizeCategoryList(raw: List<String>, fallback: List<String>): List<String> {
+            val cleaned = raw.map { it.trim() }
+                .filter { it.length >= 2 }
+                .distinctBy { it.lowercase() }
+                .take(20)
+            return cleaned.ifEmpty { fallback }
+        }
     }
 }

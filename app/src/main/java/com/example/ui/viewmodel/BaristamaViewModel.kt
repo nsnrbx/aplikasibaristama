@@ -584,6 +584,68 @@ class BaristamaViewModel(
         }
     }
 
+    fun updateCategoryTabs(
+        domain: String,
+        newCategories: List<String>,
+        renames: Map<String, String> = emptyMap()
+    ) {
+        if (isMemberPinSession || _activeRole.value != AppRole.ADMIN) {
+            _feedbackMessage.value = "Hanya Admin yang dapat menyunting tab kategori."
+            return
+        }
+        val current = appConfigState.value
+        val fallback = when (domain) {
+            "LEARNING" -> BaristamaAppConfig.DEFAULT_LEARNING_CATEGORIES
+            "QUIZ" -> BaristamaAppConfig.DEFAULT_QUIZ_CATEGORIES
+            "AGENDA" -> BaristamaAppConfig.DEFAULT_AGENDA_CATEGORIES
+            else -> BaristamaAppConfig.DEFAULT_INVENTORY_CATEGORIES
+        }
+        val sanitized = BaristamaAppConfig.sanitizeCategoryList(newCategories, fallback)
+        val updatedConfig = when (domain) {
+            "LEARNING" -> current.copy(learningCategories = sanitized)
+            "QUIZ" -> current.copy(quizCategories = sanitized)
+            "AGENDA" -> current.copy(agendaCategories = sanitized)
+            else -> current.copy(inventoryCategories = sanitized)
+        }
+        val collectionName = when (domain) {
+            "LEARNING" -> "learningMaterials"
+            "QUIZ" -> "quizQuestions"
+            "AGENDA" -> "agendaEvents"
+            else -> "inventoryItems"
+        }
+
+        _appConfigLocal.value = updatedConfig
+        updatePortalSnapshot { snap ->
+            snap.copy(
+                appConfig = updatedConfig,
+                materials = if (domain == "LEARNING" && renames.isNotEmpty()) {
+                    snap.materials.map { m -> renames[m.category]?.let { m.copy(category = it) } ?: m }
+                } else snap.materials,
+                quizQuestions = if (domain == "QUIZ" && renames.isNotEmpty()) {
+                    snap.quizQuestions.map { q -> renames[q.category]?.let { q.copy(category = it) } ?: q }
+                } else snap.quizQuestions,
+                agendaEvents = if (domain == "AGENDA" && renames.isNotEmpty()) {
+                    snap.agendaEvents.map { a -> renames[a.category]?.let { a.copy(category = it) } ?: a }
+                } else snap.agendaEvents,
+                inventoryItems = if (domain == "INVENTORY" && renames.isNotEmpty()) {
+                    snap.inventoryItems.map { i -> renames[i.category]?.let { i.copy(category = it) } ?: i }
+                } else snap.inventoryItems
+            )
+        }
+
+        if (currentUserId.isNotBlank()) {
+            runMutation("Tab pengelompokan berhasil diperbarui!") {
+                repository.saveAppConfig(updatedConfig).also { res ->
+                    if (res.isSuccess && renames.isNotEmpty()) {
+                        repository.migrateCategoryNames(collectionName, renames)
+                    }
+                }
+            }
+        } else {
+            _feedbackMessage.value = "Tab pengelompokan berhasil diperbarui!"
+        }
+    }
+
     fun resetAppConfigToDefault() = saveAppConfig(BaristamaAppConfig())
 
     fun saveQuizAttempt(attempt: QuizAttempt) {

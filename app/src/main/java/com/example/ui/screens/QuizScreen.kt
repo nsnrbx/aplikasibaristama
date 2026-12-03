@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,12 +22,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Timer
@@ -65,10 +67,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AppRole
+import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.QuizAttempt
 import com.example.data.model.QuizQuestion
-import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.BaristamaSegmentedTabs
+import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.ScoutSymbolIllustration
@@ -84,18 +88,7 @@ import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.delay
 
-private val QUIZ_CATEGORIES = listOf(
-    "Semua Kategori",
-    "Pengetahuan kepramukaan",
-    "Semaphore",
-    "Morse",
-    "Tali-temali",
-    "PBB",
-    "Kesehatan",
-    "Wawasan kebangsaan",
-    "Pengetahuan umum"
-)
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuizScreen(viewModel: BaristamaViewModel) {
     val appConfig = LocalBaristamaConfig.current
@@ -108,46 +101,62 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     val allQuestions = (questionsState as? UiState.Success)?.data.orEmpty()
     val attempts = (attemptsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.score }
     val canManageQuiz = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
+    val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
+    val quizCategories = appConfig.resolvedQuizCategories
 
     var setupTab by remember { mutableIntStateOf(0) } // 0 = Mulai Kuis, 1 = Peringkat, 2 = Bank Soal (Admin/Pembina)
     var selectedCategory by remember { mutableStateOf("Semua Kategori") }
     var bankCategory by remember { mutableStateOf("Semua Kategori") }
     var selectedCount by remember { mutableIntStateOf(5) }
-    var durationMinutes by remember { mutableIntStateOf(3) }
+    var durationMinutes by remember { mutableIntStateOf(0) } // 0 = Tanpa Batas Waktu
     var participantName by remember(activeName) { mutableStateOf(activeName) }
 
     var activeQuizQuestions by remember { mutableStateOf<List<QuizQuestion>>(emptyList()) }
     var currentIndex by remember { mutableIntStateOf(0) }
     val userAnswers = remember { mutableStateMapOf<String, String>() }
-    var secondsLeft by remember { mutableIntStateOf(180) }
+    var secondsLeft by remember { mutableIntStateOf(0) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
     var quizState by remember { mutableStateOf("SETUP") } // SETUP, RUNNING, RESULT
 
     var editingQuestion by remember { mutableStateOf<QuizQuestion?>(null) }
     var showQuestionDialog by remember { mutableStateOf(false) }
+    var showEditTabsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(canManageQuiz) {
         if (!canManageQuiz && setupTab == 2) setupTab = 0
     }
 
-    LaunchedEffect(quizState) {
-        while (quizState == "RUNNING" && secondsLeft > 0) {
+    LaunchedEffect(quizCategories) {
+        if (selectedCategory != "Semua Kategori" && selectedCategory !in quizCategories) {
+            selectedCategory = "Semua Kategori"
+        }
+        if (bankCategory != "Semua Kategori" && bankCategory !in quizCategories) {
+            bankCategory = "Semua Kategori"
+        }
+    }
+
+    LaunchedEffect(quizState, durationMinutes) {
+        while (quizState == "RUNNING") {
             delay(1000L)
-            secondsLeft--
-            if (secondsLeft == 0) {
-                val correct = activeQuizQuestions.count { q ->
-                    userAnswers[q.id].orEmpty().trim().equals(q.correctAnswer.trim(), ignoreCase = true)
-                }
-                val score = if (activeQuizQuestions.isEmpty()) 0L else ((correct * 100L) / activeQuizQuestions.size)
-                viewModel.saveQuizAttempt(
-                    QuizAttempt(
-                        participantName = participantName.ifBlank { activeName },
-                        category = selectedCategory,
-                        score = score,
-                        totalQuestions = activeQuizQuestions.size.toLong(),
-                        durationSeconds = (durationMinutes * 60).toLong()
+            elapsedSeconds++
+            if (durationMinutes > 0 && secondsLeft > 0) {
+                secondsLeft--
+                if (secondsLeft == 0) {
+                    val correct = activeQuizQuestions.count { q ->
+                        userAnswers[q.id].orEmpty().trim().equals(q.correctAnswer.trim(), ignoreCase = true)
+                    }
+                    val score = if (activeQuizQuestions.isEmpty()) 0L else ((correct * 100L) / activeQuizQuestions.size)
+                    viewModel.saveQuizAttempt(
+                        QuizAttempt(
+                            participantName = participantName.ifBlank { activeName },
+                            category = selectedCategory,
+                            score = score,
+                            totalQuestions = activeQuizQuestions.size.toLong(),
+                            durationSeconds = (durationMinutes * 60).toLong()
+                        )
                     )
-                )
-                quizState = "RESULT"
+                    quizState = "RESULT"
+                }
             }
         }
     }
@@ -159,7 +168,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                     add(PillTabItem("Mulai Kuis", Icons.Rounded.Quiz, "quiz_start_tab"))
                     add(PillTabItem("Peringkat", Icons.Rounded.EmojiEvents, "quiz_leaderboard_tab"))
                     if (canManageQuiz) {
-                        add(PillTabItem("Bank Soal (${allQuestions.size})", Icons.Rounded.LibraryBooks, "quiz_bank_tab"))
+                        add(PillTabItem("Bank Soal (${allQuestions.size})", Icons.AutoMirrored.Rounded.LibraryBooks, "quiz_bank_tab"))
                     }
                 }
                 BaristamaSegmentedTabs(
@@ -179,7 +188,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             item {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         val quizBannerModel = remember(appConfig.customQuizImageUri) {
@@ -218,14 +227,20 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
-                                        Text("Pilih Kategori:", style = MaterialTheme.typography.labelLarge)
-                                        BaristamaScrollableTabs(
-                                            tabs = QUIZ_CATEGORIES.map { PillTabItem(it) },
-                                            selectedIndex = QUIZ_CATEGORIES.indexOf(selectedCategory).coerceAtLeast(0),
-                                            onSelect = { selectedCategory = QUIZ_CATEGORIES[it] }
+                                        EditableCategoryTabSection(
+                                            title = "Bidang Materi Kuis",
+                                            categories = quizCategories,
+                                            selectedCategory = selectedCategory,
+                                            canEditTabs = canEditTabs,
+                                            allLabel = "Semua Kategori",
+                                            onSelectCategory = { selectedCategory = it },
+                                            onEditTabsClick = { showEditTabsDialog = true }
                                         )
-                                        Text("Jumlah Soal & Waktu:", style = MaterialTheme.typography.labelLarge)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Jumlah Soal:", style = MaterialTheme.typography.labelLarge)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
                                             listOf(5, 8, 12).forEach { cnt ->
                                                 FilterChip(
                                                     selected = selectedCount == cnt,
@@ -233,11 +248,17 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                     label = { Text("$cnt Soal") }
                                                 )
                                             }
-                                            listOf(2, 3, 5).forEach { mins ->
+                                        }
+                                        Text("Durasi Pengerjaan:", style = MaterialTheme.typography.labelLarge)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(0, 3, 5, 10).forEach { mins ->
                                                 FilterChip(
                                                     selected = durationMinutes == mins,
                                                     onClick = { durationMinutes = mins },
-                                                    label = { Text("$mins Menit") }
+                                                    label = { Text(if (mins == 0) "Tanpa Batas" else "$mins Menit") }
                                                 )
                                             }
                                         }
@@ -253,7 +274,8 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                     activeQuizQuestions = picked
                                                     userAnswers.clear()
                                                     currentIndex = 0
-                                                    secondsLeft = durationMinutes * 60
+                                                    elapsedSeconds = 0
+                                                    secondsLeft = if (durationMinutes > 0) durationMinutes * 60 else 0
                                                     quizState = "RUNNING"
                                                 }
                                             },
@@ -266,6 +288,16 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                             Spacer(Modifier.width(8.dp))
                                             Text("Mulai Kuis Sekarang")
+                                        }
+                                        if (canManageQuiz) {
+                                            OutlinedButton(
+                                                onClick = { setupTab = 2 },
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Buat & Sunting Soal di Bank Soal")
+                                            }
                                         }
                                     }
                                 }
@@ -294,7 +326,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                 itemsIndexed(attempts, key = { _, a -> a.id }) { idx, att ->
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                                     ) {
                                         Row(
                                             modifier = Modifier
@@ -360,16 +392,20 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                 )
                             }
                             item {
-                                BaristamaScrollableTabs(
-                                    tabs = QUIZ_CATEGORIES.map { PillTabItem(it) },
-                                    selectedIndex = QUIZ_CATEGORIES.indexOf(bankCategory).coerceAtLeast(0),
-                                    onSelect = { bankCategory = QUIZ_CATEGORIES[it] }
+                                EditableCategoryTabSection(
+                                    title = "Tab Pengelompokan Kuis",
+                                    categories = quizCategories,
+                                    selectedCategory = bankCategory,
+                                    canEditTabs = canEditTabs,
+                                    allLabel = "Semua Kategori",
+                                    onSelectCategory = { bankCategory = it },
+                                    onEditTabsClick = { showEditTabsDialog = true }
                                 )
                             }
                             if (bankList.isEmpty()) {
                                 item {
                                     EmptyStatePanel(
-                                        icon = Icons.Rounded.LibraryBooks,
+                                        icon = Icons.AutoMirrored.Rounded.LibraryBooks,
                                         title = "Belum ada soal pada kategori ini",
                                         subtitle = "Ketuk Tambah untuk membuat pertanyaan kuis baru."
                                     )
@@ -378,7 +414,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                 items(bankList, key = { it.id }) { q ->
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                                     ) {
                                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Row(
@@ -433,8 +469,9 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                 return
             }
             val currentAns = userAnswers[q.id].orEmpty()
-            val mins = secondsLeft / 60
-            val secs = secondsLeft % 60
+            val displaySeconds = if (durationMinutes > 0) secondsLeft else elapsedSeconds
+            val mins = displaySeconds / 60
+            val secs = displaySeconds % 60
 
             Column(
                 modifier = Modifier
@@ -478,7 +515,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                 Card(
                     modifier = Modifier.weight(1f),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(
                         modifier = Modifier
@@ -559,7 +596,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                     userAnswers[item.id].orEmpty().trim().equals(item.correctAnswer.trim(), ignoreCase = true)
                                 }
                                 val score = if (activeQuizQuestions.isEmpty()) 0L else ((correct * 100L) / activeQuizQuestions.size)
-                                val elapsed = (durationMinutes * 60 - secondsLeft).coerceAtLeast(1)
+                                val elapsed = elapsedSeconds.coerceAtLeast(1)
                                 viewModel.saveQuizAttempt(
                                     QuizAttempt(
                                         participantName = participantName.ifBlank { activeName },
@@ -647,10 +684,27 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     if (showQuestionDialog && canManageQuiz) {
         QuizQuestionFormDialog(
             initial = editingQuestion,
+            categories = quizCategories,
             onDismiss = { showQuestionDialog = false },
             onSave = { q ->
                 viewModel.saveQuizQuestion(q)
                 showQuestionDialog = false
+            }
+        )
+    }
+
+    if (showEditTabsDialog && canEditTabs) {
+        CategoryTabsEditorDialog(
+            title = "Sunting Tab Judul Kuis",
+            subtitle = "Sesuaikan pengelompokan jenis kuis sesuai bidang materi pramuka. Soal lama ikut diperbarui otomatis.",
+            currentCategories = quizCategories,
+            defaultCategories = BaristamaAppConfig.DEFAULT_QUIZ_CATEGORIES,
+            onDismiss = { showEditTabsDialog = false },
+            onSave = { newCats, renames ->
+                renames[selectedCategory]?.let { selectedCategory = it }
+                renames[bankCategory]?.let { bankCategory = it }
+                viewModel.updateCategoryTabs("QUIZ", newCats, renames)
+                showEditTabsDialog = false
             }
         )
     }
@@ -659,10 +713,17 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
 @Composable
 private fun QuizQuestionFormDialog(
     initial: QuizQuestion?,
+    categories: List<String>,
     onDismiss: () -> Unit,
     onSave: (QuizQuestion) -> Unit
 ) {
-    var category by remember { mutableStateOf(initial?.category ?: QUIZ_CATEGORIES[1]) }
+    var category by remember {
+        mutableStateOf(
+            initial?.category?.takeIf { it in categories }
+                ?: categories.firstOrNull()
+                ?: BaristamaAppConfig.DEFAULT_QUIZ_CATEGORIES.first()
+        )
+    }
     var questionType by remember { mutableStateOf(initial?.questionType ?: "Pilihan Ganda") }
     var prompt by remember { mutableStateOf(initial?.prompt ?: "") }
     var optA by remember { mutableStateOf(initial?.options?.getOrNull(0) ?: "") }
@@ -685,7 +746,7 @@ private fun QuizQuestionFormDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SimpleDropdownField("Kategori", category, QUIZ_CATEGORIES.drop(1)) { category = it }
+                SimpleDropdownField("Kategori", category, categories) { category = it }
                 SimpleDropdownField("Tipe Soal", questionType, listOf("Pilihan Ganda", "Isian Singkat")) {
                     questionType = it
                 }
@@ -721,7 +782,7 @@ private fun QuizQuestionFormDialog(
                 OutlinedTextField(
                     value = explanation,
                     onValueChange = { explanation = it },
-                    label = { Text("Pembahasan Singkat") },
+                    label = { Text("Pembahasan Singkat (Opsional)") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -749,7 +810,7 @@ private fun QuizQuestionFormDialog(
                             prompt = prompt.trim(),
                             options = finalOptions,
                             correctAnswer = finalAnswer,
-                            explanation = explanation.trim(),
+                            explanation = explanation.trim().ifBlank { "Jawaban benar: $finalAnswer" },
                             symbolHint = symbolHint.trim()
                         )
                     )

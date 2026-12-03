@@ -62,13 +62,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AgendaEvent
 import com.example.data.model.AppRole
-import com.example.ui.components.BaristamaScrollableTabs
+import com.example.data.model.BaristamaAppConfig
 import com.example.ui.components.BaristamaSegmentedTabs
+import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
@@ -84,19 +87,6 @@ import com.example.ui.viewmodel.UiState
 import com.example.util.DateUtils
 import java.util.Calendar
 
-private val agendaCategories = listOf(
-    "Semua",
-    "Latihan rutin",
-    "Perkemahan",
-    "Jambore",
-    "Lomba tingkat",
-    "Kegiatan sosial",
-    "Seleksi regu",
-    "Pelantikan",
-    "Kegiatan kwartir",
-    "Kegiatan basis"
-)
-
 private val MONTH_NAMES_ID = listOf(
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
     "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
@@ -111,13 +101,22 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
     val events = (agendaState as? UiState.Success)?.data.orEmpty()
         .sortedBy { DateUtils.toSortableKey(it.date) }
 
+    val agendaCategories = appConfig.resolvedAgendaCategories
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Daftar Agenda, 1 = Kalender
     var categoryFilter by remember { mutableStateOf("Semua") }
     var selectedDay by remember { mutableStateOf<Int?>(null) }
     var editingEvent by remember { mutableStateOf<AgendaEvent?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
+    var showEditTabsDialog by remember { mutableStateOf(false) }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
+    val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
+
+    LaunchedEffect(agendaCategories) {
+        if (categoryFilter != "Semua" && categoryFilter !in agendaCategories) {
+            categoryFilter = "Semua"
+        }
+    }
 
     val (calYear, calMonth, calMonthLabel, calDaysInMonth, calLeadingBlanks) = remember {
         val cal = Calendar.getInstance()
@@ -292,10 +291,13 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                     }
                 } else {
                     item {
-                        BaristamaScrollableTabs(
-                            tabs = agendaCategories.map { PillTabItem(it) },
-                            selectedIndex = agendaCategories.indexOf(categoryFilter).coerceAtLeast(0),
-                            onSelect = { categoryFilter = agendaCategories[it] }
+                        EditableCategoryTabSection(
+                            title = "Kelompok Agenda Kegiatan",
+                            categories = agendaCategories,
+                            selectedCategory = categoryFilter,
+                            canEditTabs = canEditTabs,
+                            onSelectCategory = { categoryFilter = it },
+                            onEditTabsClick = { showEditTabsDialog = true }
                         )
                     }
                     if (selectedDay != null) {
@@ -395,7 +397,13 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
 
     if (showFormDialog) {
         var title by remember { mutableStateOf(editingEvent?.title ?: "") }
-        var category by remember { mutableStateOf(editingEvent?.category ?: agendaCategories[1]) }
+        var category by remember {
+            mutableStateOf(
+                editingEvent?.category?.takeIf { it in agendaCategories }
+                    ?: agendaCategories.firstOrNull()
+                    ?: BaristamaAppConfig.DEFAULT_AGENDA_CATEGORIES.first()
+            )
+        }
         var date by remember {
             mutableStateOf(
                 editingEvent?.date?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: DateUtils.todayDdMmYyyy()
@@ -419,7 +427,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Nama Kegiatan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    SimpleDropdownField("Kategori", category, agendaCategories.drop(1)) { category = it }
+                    SimpleDropdownField("Kategori", category, agendaCategories) { category = it }
                     OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Tanggal (DD-MM-YYYY)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = time, onValueChange = { time = it }, label = { Text("Waktu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Lokasi") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -461,6 +469,21 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { showFormDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    if (showEditTabsDialog && canEditTabs) {
+        CategoryTabsEditorDialog(
+            title = "Sunting Pengelompokan Agenda",
+            subtitle = "Ubah nama, tambah, atau hapus sub judul kelompok kegiatan pramuka.",
+            currentCategories = agendaCategories,
+            defaultCategories = BaristamaAppConfig.DEFAULT_AGENDA_CATEGORIES,
+            onDismiss = { showEditTabsDialog = false },
+            onSave = { newCats, renames ->
+                renames[categoryFilter]?.let { categoryFilter = it }
+                viewModel.updateCategoryTabs("AGENDA", newCats, renames)
+                showEditTabsDialog = false
             }
         )
     }
