@@ -7,10 +7,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -153,22 +156,31 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                             )
                         }
                         SectionHeader("Papan Piala & Prestasi ${appConfig.appName}", "Rekap piala dan piagam ${appConfig.schoolName}")
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             StatMetricCard(
                                 title = "Total Piala",
                                 value = "$totalTrophies Piala",
                                 subtitle = "Dari ${list.size} Perlombaan ($currentYear: $currentYearTrophies)",
                                 icon = Icons.Rounded.EmojiEvents,
                                 accentColor = ScoutGold,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
                             )
                             StatMetricCard(
                                 title = "Juara 1 / Umum",
                                 value = "$juara1Count",
-                                subtitle = "Kwarran ${appConfig.kwarranName} & Kwarcab",
+                                subtitle = "",
                                 icon = Icons.Rounded.EmojiEvents,
                                 accentColor = primaryColor,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
                             )
                         }
                     }
@@ -259,7 +271,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
 
     if (showDialog) {
         var title by remember { mutableStateOf(editingItem?.title ?: "") }
-        var level by remember { mutableStateOf(editingItem?.level ?: "Kwartir Ranting ${appConfig.kwarranName}") }
+        var level by remember { mutableStateOf(editingItem?.level ?: "") }
         var date by remember {
             mutableStateOf(
                 editingItem?.date?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: DateUtils.todayDdMmYyyy()
@@ -316,16 +328,16 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                         }
                     }
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Nama Kejuaraan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    SimpleDropdownField(
-                        "Tingkat",
-                        level,
-                        listOf(
-                            "Gugus Depan ${appConfig.gudepNumber}",
-                            "Kwartir Ranting ${appConfig.kwarranName}",
-                            "Kwartir Cabang Kab. Bandung",
-                            "Kwartir Daerah Jawa Barat"
-                        )
-                    ) { level = it }
+                    OutlinedTextField(
+                        value = level,
+                        onValueChange = { if (it.length <= 80) level = it },
+                        label = { Text("Tingkat") },
+                        placeholder = { Text("Tulis tingkat bebas (misal: Umum / Provinsi / Nasional)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("achievement_level_input")
+                    )
                     OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Tanggal (DD-MM-YYYY)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = participant, onValueChange = { participant = it }, label = { Text("Peserta / Regu") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Kategori Lomba") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -362,7 +374,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                         )
                         showDialog = false
                     },
-                    enabled = title.trim().length >= 2
+                    enabled = title.trim().length >= 2 && level.trim().length >= 2
                 ) { Text("Simpan") }
             },
             dismissButton = {

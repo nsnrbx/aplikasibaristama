@@ -6,7 +6,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppRole
@@ -84,6 +88,7 @@ import com.example.util.DateUtils
 import com.example.util.ExportUtils
 import com.example.util.buildAttendanceSessionQrPayload
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AttendanceScreen(viewModel: BaristamaViewModel) {
     val context = LocalContext.current
@@ -439,39 +444,130 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                 // Monitor Live Presensi Masuk dari Scan QR Siswa
                 item {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = StatusHadirContainer.copy(alpha = 0.45f)),
-                        border = BorderStroke(1.dp, StatusHadir.copy(alpha = 0.35f))
+                        colors = CardDefaults.cardColors(containerColor = StatusHadirContainer.copy(alpha = 0.42f)),
+                        border = BorderStroke(1.dp, StatusHadir.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(16.dp)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Surface(
+                                    color = StatusHadir.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(36.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Sensors, contentDescription = null, tint = StatusHadir, modifier = Modifier.size(20.dp))
-                                    Column {
-                                        Text("Pantau Presensi Masuk (Live)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Sensors, contentDescription = null, tint = StatusHadir, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Pantau Presensi Masuk (Live)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Mode Default: ALPA • Sinkron real-time",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(color = StatusHadir, shape = RoundedCornerShape(999.dp)) {
+                                    Text(
+                                        text = "$hadirCount/${filteredMembers.size}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(0.75.dp, StatusHadir.copy(alpha = 0.35f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
                                         Text(
-                                            "Default ALPA • Hadir: $hadirCount • Alpa: $alpaCount • Scan QR: ${liveQrRecords.size}",
+                                            text = "$hadirCount",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusHadir
+                                        )
+                                        Text(
+                                            text = "Hadir",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                Surface(color = StatusHadir, shape = RoundedCornerShape(999.dp)) {
-                                    Text(
-                                        text = "$hadirCount/${filteredMembers.size}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(0.75.dp, StatusAlpa.copy(alpha = 0.35f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "$alpaCount",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusAlpa
+                                        )
+                                        Text(
+                                            text = "Alpa",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(0.75.dp, primaryColor.copy(alpha = 0.3f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "${liveQrRecords.size}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryColor
+                                        )
+                                        Text(
+                                            text = "Scan QR",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
+
                             if (liveQrRecords.isEmpty()) {
                                 Text(
                                     text = "Belum ada presensi QR yang masuk untuk sesi ini. Klik 'QR Absensi (Cetak)' lalu tempelkan QR untuk dipindai siswa.",
@@ -480,12 +576,14 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 )
                             } else {
                                 val memberLookup = members.associateBy { it.id }
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     liveQrRecords.forEach { rec ->
-                                        val studentName = memberLookup[rec.memberId]?.fullName ?: rec.note.removePrefix("Hadir via Scan QR").trim(' ', '(', ')').ifBlank { rec.memberId }
+                                        val studentName = memberLookup[rec.memberId]?.fullName
+                                            ?: rec.note.removePrefix("Hadir via Scan QR").trim(' ', '(', ')').ifBlank { rec.memberId }
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                             shape = RoundedCornerShape(999.dp),
@@ -496,6 +594,8 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = StatusHadir,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                             )
                                         }

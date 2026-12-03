@@ -45,7 +45,8 @@ enum class NavMenu(val route: String, val title: String, val shortLabel: String)
     INVENTORY("inventory", "Inventaris", "Inventaris"),
     GALLERY("gallery", "Galeri", "Galeri"),
     PROFILE("profile", "Profil Saya", "Profil"),
-    SETTINGS("settings", "Pengaturan", "Pengaturan")
+    SETTINGS("settings", "Pengaturan", "Pengaturan"),
+    ABOUT("about", "Tentang Aplikasi", "Tentang")
 }
 
 @Keep
@@ -704,6 +705,7 @@ data class BaristamaAppConfig(
     val quizCategories: List<String> = emptyList(),
     val agendaCategories: List<String> = emptyList(),
     val inventoryCategories: List<String> = emptyList(),
+    val quizQuestionCounts: List<Long> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -718,6 +720,9 @@ data class BaristamaAppConfig(
 
     val resolvedInventoryCategories: List<String>
         get() = sanitizeCategoryList(inventoryCategories, DEFAULT_INVENTORY_CATEGORIES)
+
+    val resolvedQuizQuestionCounts: List<Int>
+        get() = sanitizeQuestionCounts(quizQuestionCounts)
 
     fun toSaveMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
@@ -750,6 +755,7 @@ data class BaristamaAppConfig(
         put("quizCategories", resolvedQuizCategories)
         put("agendaCategories", resolvedAgendaCategories)
         put("inventoryCategories", resolvedInventoryCategories)
+        put("quizQuestionCounts", resolvedQuizQuestionCounts.map { it.toLong() })
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -784,6 +790,7 @@ data class BaristamaAppConfig(
         put("quizCategories", resolvedQuizCategories)
         put("agendaCategories", resolvedAgendaCategories)
         put("inventoryCategories", resolvedInventoryCategories)
+        put("quizQuestionCounts", resolvedQuizQuestionCounts.map { it.toLong() })
         put("updatedAt", FieldValue.serverTimestamp())
     }
 
@@ -827,12 +834,23 @@ data class BaristamaAppConfig(
             "Perlengkapan administrasi"
         )
 
+        val DEFAULT_QUIZ_QUESTION_COUNTS = listOf(5, 8, 12)
+
         fun sanitizeCategoryList(raw: List<String>, fallback: List<String>): List<String> {
             val cleaned = raw.map { it.trim() }
                 .filter { it.length >= 2 }
                 .distinctBy { it.lowercase() }
                 .take(20)
             return cleaned.ifEmpty { fallback }
+        }
+
+        fun sanitizeQuestionCounts(raw: List<Long>): List<Int> {
+            val cleaned = raw.map { it.toInt() }
+                .filter { it in 1..100 }
+                .distinct()
+                .sorted()
+                .take(10)
+            return cleaned.ifEmpty { DEFAULT_QUIZ_QUESTION_COUNTS }
         }
     }
 }

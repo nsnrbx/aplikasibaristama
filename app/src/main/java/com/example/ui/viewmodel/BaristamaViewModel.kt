@@ -646,6 +646,24 @@ class BaristamaViewModel(
         }
     }
 
+    fun updateQuizQuestionCounts(counts: List<Int>) {
+        if (isMemberPinSession || _activeRole.value != AppRole.ADMIN) {
+            _feedbackMessage.value = "Hanya Admin yang dapat mengubah tab jumlah soal."
+            return
+        }
+        val cleanLongs = BaristamaAppConfig.sanitizeQuestionCounts(counts.map { it.toLong() }).map { it.toLong() }
+        val updatedConfig = appConfigState.value.copy(quizQuestionCounts = cleanLongs)
+        _appConfigLocal.value = updatedConfig
+        updatePortalSnapshot { it.copy(appConfig = updatedConfig) }
+        if (currentUserId.isNotBlank()) {
+            runMutation("Tab jumlah soal kuis diperbarui!") {
+                repository.saveAppConfig(updatedConfig)
+            }
+        } else {
+            _feedbackMessage.value = "Tab jumlah soal kuis diperbarui!"
+        }
+    }
+
     fun resetAppConfigToDefault() = saveAppConfig(BaristamaAppConfig())
 
     fun saveQuizAttempt(attempt: QuizAttempt) {

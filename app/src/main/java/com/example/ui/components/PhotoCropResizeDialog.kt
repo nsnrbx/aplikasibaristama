@@ -74,10 +74,16 @@ import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private val RESIZE_PRESETS = listOf(
+private val SQUARE_RESIZE_PRESETS = listOf(
     256 to "256 px",
     384 to "384 px",
     512 to "512 px"
+)
+
+private val WIDE_16_9_RESIZE_PRESETS = listOf(
+    640 to "640×360",
+    800 to "800×450",
+    960 to "960×540"
 )
 
 @Composable
@@ -90,6 +96,7 @@ fun PhotoCropResizeDialog(
         sourceModel = sourceUri,
         title = "Edit & Resize Foto",
         maxBase64Chars = 200_000,
+        aspectRatio = 1f,
         onDismiss = onDismiss,
         onApply = onApply
     )
@@ -100,9 +107,14 @@ fun PhotoCropResizeDialog(
     sourceModel: Any,
     title: String = "Edit & Resize Foto",
     maxBase64Chars: Int = 200_000,
+    aspectRatio: Float = 1f,
     onDismiss: () -> Unit,
     onApply: (String) -> Unit
 ) {
+    val safeRatio = aspectRatio.coerceIn(0.5f, 2.5f)
+    val isWideBanner = safeRatio > 1.2f
+    val presets = if (isWideBanner) WIDE_16_9_RESIZE_PRESETS else SQUARE_RESIZE_PRESETS
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -115,13 +127,14 @@ fun PhotoCropResizeDialog(
     var zoom by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
-    var previewSizePx by remember { mutableIntStateOf(0) }
-    var targetSizePx by remember { mutableIntStateOf(384) }
+    var previewWidthPx by remember { mutableIntStateOf(0) }
+    var previewHeightPx by remember { mutableIntStateOf(0) }
+    var targetWidthPx by remember(isWideBanner) { mutableIntStateOf(if (isWideBanner) 800 else 384) }
 
     LaunchedEffect(sourceModel) {
         loadError = null
         baseBitmap = withContext(Dispatchers.IO) {
-            decodeSampledOrientedBitmap(context, sourceModel, maxDim = 1280)
+            decodeSampledOrientedBitmap(context, sourceModel, maxDim = 1600)
         }
         if (baseBitmap == null) {
             loadError = "Gagal memuat gambar dari perangkat."
@@ -140,11 +153,11 @@ fun PhotoCropResizeDialog(
 
     fun clampOffset(dx: Float, dy: Float, currentZoom: Float): Pair<Float, Float> {
         val bmp = rotatedBitmap ?: return 0f to 0f
-        if (previewSizePx <= 0) return 0f to 0f
-        val baseScale = max(previewSizePx.toFloat() / bmp.width, previewSizePx.toFloat() / bmp.height)
+        if (previewWidthPx <= 0 || previewHeightPx <= 0) return 0f to 0f
+        val baseScale = max(previewWidthPx.toFloat() / bmp.width, previewHeightPx.toFloat() / bmp.height)
         val totalScale = baseScale * currentZoom
-        val maxX = ((bmp.width * totalScale - previewSizePx) / 2f).coerceAtLeast(0f)
-        val maxY = ((bmp.height * totalScale - previewSizePx) / 2f).coerceAtLeast(0f)
+        val maxX = ((bmp.width * totalScale - previewWidthPx) / 2f).coerceAtLeast(0f)
+        val maxY = ((bmp.height * totalScale - previewHeightPx) / 2f).coerceAtLeast(0f)
         return dx.coerceIn(-maxX, maxX) to dy.coerceIn(-maxY, maxY)
     }
 
@@ -158,21 +171,26 @@ fun PhotoCropResizeDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Geser foto untuk mengatur posisi, atur zoom, dan pilih resolusi agar tersimpan permanen di cloud.",
+                    text = if (isWideBanner) {
+                        "Rasio 16:9 (Banner Lebar) • Geser dan atur zoom agar banner terlihat proporsional."
+                    } else {
+                        "Rasio 1:1 (Persegi) • Geser foto untuk mengatur posisi, atur zoom, dan pilih resolusi."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.5.dp, primaryColor.copy(alpha = 0.6f)),
                     color = Color.Black,
                     modifier = Modifier
-                        .fillMaxWidth(0.86f)
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(18.dp))
+                        .fillMaxWidth(if (isWideBanner) 1f else 0.86f)
+                        .aspectRatio(safeRatio)
+                        .clip(RoundedCornerShape(14.dp))
                         .onSizeChanged { size ->
-                            previewSizePx = size.width
+                            previewWidthPx = size.width
+                            previewHeightPx = size.height
                             val (cx, cy) = clampOffset(offsetX, offsetY, zoom)
                             offsetX = cx
                             offsetY = cy
@@ -201,7 +219,7 @@ fun PhotoCropResizeDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .pointerInput(bmp, zoom, previewSizePx) {
+                                    .pointerInput(bmp, zoom, previewWidthPx, previewHeightPx) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
                                             val (nx, ny) = clampOffset(
@@ -229,17 +247,20 @@ fun PhotoCropResizeDialog(
                                         )
                                 )
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val third = size.width / 3f
+                                    val thirdW = size.width / 3f
+                                    val thirdH = size.height / 3f
                                     val gridColor = Color.White.copy(alpha = 0.28f)
-                                    drawLine(gridColor, Offset(third, 0f), Offset(third, size.height), strokeWidth = 1f)
-                                    drawLine(gridColor, Offset(third * 2, 0f), Offset(third * 2, size.height), strokeWidth = 1f)
-                                    drawLine(gridColor, Offset(0f, third), Offset(size.width, third), strokeWidth = 1f)
-                                    drawLine(gridColor, Offset(0f, third * 2), Offset(size.width, third * 2), strokeWidth = 1f)
-                                    drawCircle(
-                                        color = Color.White.copy(alpha = 0.65f),
-                                        radius = size.minDimension * 0.46f,
-                                        style = Stroke(width = 2f)
-                                    )
+                                    drawLine(gridColor, Offset(thirdW, 0f), Offset(thirdW, size.height), strokeWidth = 1f)
+                                    drawLine(gridColor, Offset(thirdW * 2, 0f), Offset(thirdW * 2, size.height), strokeWidth = 1f)
+                                    drawLine(gridColor, Offset(0f, thirdH), Offset(size.width, thirdH), strokeWidth = 1f)
+                                    drawLine(gridColor, Offset(0f, thirdH * 2), Offset(size.width, thirdH * 2), strokeWidth = 1f)
+                                    if (!isWideBanner) {
+                                        drawCircle(
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            radius = size.minDimension * 0.46f,
+                                            style = Stroke(width = 2f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -279,10 +300,10 @@ fun PhotoCropResizeDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        RESIZE_PRESETS.forEach { (px, label) ->
+                        presets.forEach { (px, label) ->
                             FilterChip(
-                                selected = targetSizePx == px,
-                                onClick = { targetSizePx = px },
+                                selected = targetWidthPx == px,
+                                onClick = { targetWidthPx = px },
                                 label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -326,17 +347,20 @@ fun PhotoCropResizeDialog(
             Button(
                 onClick = {
                     val bmp = rotatedBitmap ?: return@Button
-                    val vp = previewSizePx.coerceAtLeast(240)
+                    val vw = previewWidthPx.coerceAtLeast(240)
+                    val vh = previewHeightPx.coerceAtLeast((vw / safeRatio).roundToInt())
                     isSaving = true
                     scope.launch {
                         val encodedDataUri = withContext(Dispatchers.IO) {
-                            renderCroppedSquareToBase64Uri(
+                            renderCroppedBitmapToBase64Uri(
                                 bitmap = bmp,
-                                previewSizePx = vp,
+                                previewWidthPx = vw,
+                                previewHeightPx = vh,
                                 zoom = zoom,
                                 offsetX = offsetX,
                                 offsetY = offsetY,
-                                targetSizePx = targetSizePx,
+                                targetWidthPx = targetWidthPx,
+                                aspectRatio = safeRatio,
                                 maxBase64Chars = maxBase64Chars
                             )
                         }
@@ -459,30 +483,34 @@ private fun decodeBitmapFromUri(context: Context, uri: Uri, maxDim: Int): Bitmap
     }
 }
 
-private fun renderCroppedSquareToBase64Uri(
+private fun renderCroppedBitmapToBase64Uri(
     bitmap: Bitmap,
-    previewSizePx: Int,
+    previewWidthPx: Int,
+    previewHeightPx: Int,
     zoom: Float,
     offsetX: Float,
     offsetY: Float,
-    targetSizePx: Int,
+    targetWidthPx: Int,
+    aspectRatio: Float,
     maxBase64Chars: Int
 ): String? {
     return runCatching {
-        var currentDim = targetSizePx
+        var currentWidth = targetWidthPx
         var encodedUri: String? = null
 
-        while (currentDim >= 128 && encodedUri == null) {
-            val outBitmap = Bitmap.createBitmap(currentDim, currentDim, Bitmap.Config.ARGB_8888)
+        while (currentWidth >= 128 && encodedUri == null) {
+            val outW = currentWidth
+            val outH = (currentWidth / aspectRatio).roundToInt().coerceAtLeast(100)
+            val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(outBitmap)
-            val baseScale = max(previewSizePx.toFloat() / bitmap.width, previewSizePx.toFloat() / bitmap.height)
+            val baseScale = max(previewWidthPx.toFloat() / bitmap.width, previewHeightPx.toFloat() / bitmap.height)
             val totalScale = baseScale * zoom
-            val ratio = currentDim.toFloat() / previewSizePx.toFloat()
+            val ratio = outW.toFloat() / previewWidthPx.toFloat()
 
             val matrix = Matrix().apply {
                 postTranslate(-bitmap.width / 2f, -bitmap.height / 2f)
                 postScale(totalScale * ratio, totalScale * ratio)
-                postTranslate((currentDim / 2f) + offsetX * ratio, (currentDim / 2f) + offsetY * ratio)
+                postTranslate((outW / 2f) + offsetX * ratio, (outH / 2f) + offsetY * ratio)
             }
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             canvas.drawBitmap(bitmap, matrix, paint)
@@ -499,7 +527,7 @@ private fun renderCroppedSquareToBase64Uri(
             }
             outBitmap.recycle()
             if (encodedUri == null) {
-                currentDim = (currentDim * 0.72f).roundToInt()
+                currentWidth = (currentWidth * 0.72f).roundToInt()
             }
         }
         encodedUri

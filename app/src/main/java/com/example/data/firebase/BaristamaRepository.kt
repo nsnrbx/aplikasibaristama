@@ -29,16 +29,23 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 data class OnlineMemberSession(
     val account: StaffAccount,
@@ -47,12 +54,15 @@ data class OnlineMemberSession(
 
 class BaristamaRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        auth = Firebase.auth,
+        appContext = context.applicationContext
     )
 
     private fun requireUserId(): String =
@@ -830,6 +840,40 @@ class BaristamaRepository(
     suspend fun saveLearningMaterial(material: LearningMaterial): Result<Unit> =
         saveLearningMaterialWithPdf(material, null)
 
+    private fun localPdfCacheFile(materialId: String): File? {
+        val ctx = appContext ?: return null
+        if (materialId.isBlank()) return null
+        val dir = File(ctx.filesDir, "baristama_pdf_cache").apply { mkdirs() }
+        return File(dir, "${materialId}.pdf")
+    }
+
+    private fun localPdfMetaFile(materialId: String): File? {
+        val ctx = appContext ?: return null
+        if (materialId.isBlank()) return null
+        val dir = File(ctx.filesDir, "baristama_pdf_cache").apply { mkdirs() }
+        return File(dir, "${materialId}.meta")
+    }
+
+    private fun cachePdfLocally(material: LearningMaterial, bytes: ByteArray) {
+        runCatching {
+            val dataFile = localPdfCacheFile(material.id) ?: return
+            val metaFile = localPdfMetaFile(material.id) ?: return
+            dataFile.writeBytes(bytes)
+            metaFile.writeText("${material.pdfFileName}|${material.pdfPageCount}|${material.pdfChunkCount}|${bytes.size}")
+        }
+    }
+
+    private fun readCachedPdfLocally(material: LearningMaterial): ByteArray? {
+        return runCatching {
+            val dataFile = localPdfCacheFile(material.id) ?: return null
+            val metaFile = localPdfMetaFile(material.id) ?: return null
+            if (!dataFile.exists() || !metaFile.exists()) return null
+            val expectedPrefix = "${material.pdfFileName}|${material.pdfPageCount}|${material.pdfChunkCount}|"
+            if (!metaFile.readText().startsWith(expectedPrefix)) return null
+            dataFile.readBytes().takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
     suspend fun saveLearningMaterialWithPdf(
         material: LearningMaterial,
         pdfBytes: ByteArray?
@@ -849,56 +893,83 @@ class BaristamaRepository(
             val docRef = if (isNew) colRef.document() else colRef.document(material.id)
             path = docRef.path
 
-            val prepared = if (pdfBytes != null) {
-                val b64 = Base64.encodeToString(pdfBytes, Base64.NO_WRAP)
-                if (b64.length <= 650_000) {
-                    material.copy(
-                        id = docRef.id,
-                        pdfData = b64,
-                        pdfChunkCount = 0L
-                    ) to emptyList()
+            val prepared = withContext(Dispatchers.IO) {
+                if (pdfBytes != null) {
+                    val b64 = Base64.encodeToString(pdfBytes, Base64.NO_WRAP)
+                    if (b64.length <= 650_000) {
+                        val mat = material.copy(
+                            id = docRef.id,
+                            pdfData = b64,
+                            pdfChunkCount = 0L
+                        )
+                        cachePdfLocally(mat, pdfBytes)
+                        mat to emptyList<String>()
+                    } else {
+                        val chunkSize = 420_000
+                        val chunks = b64.chunked(chunkSize)
+                        require(chunks.size <= 30) { "Ukuran PDF terlalu besar (maksimal sekitar 8 MB)." }
+                        val mat = material.copy(
+                            id = docRef.id,
+                            pdfData = "",
+                            pdfChunkCount = chunks.size.toLong()
+                        )
+                        cachePdfLocally(mat, pdfBytes)
+                        mat to chunks
+                    }
                 } else {
-                    val chunkSize = 400_000
-                    val chunks = b64.chunked(chunkSize)
-                    require(chunks.size <= 30) { "Ukuran PDF terlalu besar (maksimal sekitar 8 MB)." }
-                    material.copy(
-                        id = docRef.id,
-                        pdfData = "",
-                        pdfChunkCount = chunks.size.toLong()
-                    ) to chunks
+                    material.copy(id = docRef.id) to null
                 }
-            } else {
-                material.copy(id = docRef.id) to null
             }
 
             val finalMaterial = prepared.first
             val chunksToWrite = prepared.second
 
+            // Upload all PDF chunks in parallel BEFORE committing the parent material document,
+            // so listeners never see a material whose chunks are not yet available on the server.
+            if (chunksToWrite != null) {
+                if (chunksToWrite.isNotEmpty()) {
+                    coroutineScope {
+                        chunksToWrite.chunked(4).forEachIndexed { groupIdx, group ->
+                            group.mapIndexed { offset, chunkStr ->
+                                val index = groupIdx * 4 + offset
+                                async {
+                                    val chunkPayload = mapOf(
+                                        "userId" to uid,
+                                        "materialId" to docRef.id,
+                                        "chunkIndex" to index,
+                                        "chunkData" to chunkStr,
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                    docRef.collection("pdfChunks")
+                                        .document(index.toString())
+                                        .set(chunkPayload)
+                                        .await()
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                }
+
+                if (!isNew) {
+                    val existingChunks = runCatching { docRef.collection("pdfChunks").get().await() }.getOrNull()
+                    if (existingChunks != null && !existingChunks.isEmpty) {
+                        val staleRefs = existingChunks.documents.filter { doc ->
+                            val idx = (doc.getLong("chunkIndex") ?: doc.id.toLongOrNull() ?: -1L).toInt()
+                            chunksToWrite.isEmpty() || idx >= chunksToWrite.size || idx < 0
+                        }
+                        staleRefs.chunked(300).forEach { batchDocs ->
+                            val delBatch = db.batch()
+                            batchDocs.forEach { delBatch.delete(it.reference) }
+                            delBatch.commit().await()
+                        }
+                    }
+                }
+            }
+
             if (isNew) {
                 docRef.set(finalMaterial.toCreateMap(uid)).await()
             } else {
                 docRef.update(finalMaterial.toUpdateMap()).await()
-            }
-
-            if (chunksToWrite != null) {
-                val existingChunks = docRef.collection("pdfChunks").get().await()
-                if (!existingChunks.isEmpty) {
-                    existingChunks.documents.chunked(300).forEach { batchDocs ->
-                        val delBatch = db.batch()
-                        batchDocs.forEach { delBatch.delete(it.reference) }
-                        delBatch.commit().await()
-                    }
-                }
-                chunksToWrite.forEachIndexed { index, chunkStr ->
-                    val chunkPayload = mapOf(
-                        "userId" to uid,
-                        "materialId" to docRef.id,
-                        "chunkIndex" to index,
-                        "chunkData" to chunkStr,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                    docRef.collection("pdfChunks").document(index.toString()).set(chunkPayload).await()
-                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -916,24 +987,58 @@ class BaristamaRepository(
         val uid = auth.currentUser?.uid ?: hostUserId.trim()
         return try {
             if (material.pdfData.isNotBlank()) {
-                return Result.success(Base64.decode(material.pdfData, Base64.DEFAULT))
+                val decoded = withContext(Dispatchers.IO) {
+                    Base64.decode(material.pdfData, Base64.DEFAULT)
+                        .also { cachePdfLocally(material, it) }
+                }
+                return Result.success(decoded)
+            }
+            val cachedLocal = withContext(Dispatchers.IO) { readCachedPdfLocally(material) }
+            if (cachedLocal != null) {
+                return Result.success(cachedLocal)
             }
             if (uid.isBlank() || material.id.isBlank()) {
                 return Result.failure(IllegalStateException("Workspace belum terhubung untuk membaca PDF."))
             }
-            val chunksSnap = userDoc(uid).collection("learningMaterials")
+
+            val chunksRef = userDoc(uid).collection("learningMaterials")
                 .document(material.id)
                 .collection("pdfChunks")
-                .get()
-                .await()
+            var chunksSnap = chunksRef.get().await()
             if (chunksSnap.isEmpty) {
-                return Result.failure(IllegalStateException("Dokumen PDF tidak ditemukan di server."))
+                chunksSnap = runCatching { chunksRef.get(Source.SERVER).await() }.getOrDefault(chunksSnap)
             }
-            val combinedB64 = chunksSnap.documents
-                .sortedBy { it.getLong("chunkIndex") ?: it.id.toLongOrNull() ?: 0L }
-                .joinToString("") { it.getString("chunkData").orEmpty() }
-            require(combinedB64.isNotBlank()) { "Data PDF kosong." }
-            Result.success(Base64.decode(combinedB64, Base64.DEFAULT))
+            if (!chunksSnap.isEmpty) {
+                val bytes = withContext(Dispatchers.IO) {
+                    val combinedB64 = chunksSnap.documents
+                        .sortedBy { it.getLong("chunkIndex") ?: it.id.toLongOrNull() ?: 0L }
+                        .joinToString("") { it.getString("chunkData").orEmpty() }
+                    require(combinedB64.isNotBlank()) { "Data PDF kosong." }
+                    Base64.decode(combinedB64, Base64.DEFAULT).also {
+                        cachePdfLocally(material, it)
+                    }
+                }
+                return Result.success(bytes)
+            }
+
+            // Fallback: fetch latest material doc from server in case inline pdfData was stored there
+            val serverDoc = runCatching {
+                userDoc(uid).collection("learningMaterials")
+                    .document(material.id)
+                    .get(Source.SERVER)
+                    .await()
+            }.getOrNull()
+            val serverInlineData = serverDoc?.getString("pdfData").orEmpty()
+            if (serverInlineData.isNotBlank()) {
+                val bytes = withContext(Dispatchers.IO) {
+                    Base64.decode(serverInlineData, Base64.DEFAULT).also {
+                        cachePdfLocally(material, it)
+                    }
+                }
+                return Result.success(bytes)
+            }
+
+            Result.failure(IllegalStateException("Dokumen PDF tidak ditemukan di server."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

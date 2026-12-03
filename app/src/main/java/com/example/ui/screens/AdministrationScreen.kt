@@ -280,7 +280,7 @@ private fun buildAdminReportData(
             listOf(
                 listOf("Keanggotaan", "$activeCount Aktif • $alumniCount Alumni", "${appConfig.reguPutraName} & ${appConfig.reguPutriName}"),
                 listOf("Latihan", "${sessions.size} Pertemuan", "${records.size} Catatan Absensi"),
-                listOf("Prestasi", "$totalTrophies Piala (${achievements.size} Lomba)", "Kwarran ${appConfig.kwarranName} & Kwarcab"),
+                listOf("Prestasi", "$totalTrophies Piala (${achievements.size} Lomba)", "Seluruh tingkatan"),
                 listOf("Inventaris", "${inventory.size} Jenis Barang", "${inventory.sumOf { it.quantity }} Unit")
             )
         )

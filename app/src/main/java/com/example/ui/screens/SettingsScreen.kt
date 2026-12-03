@@ -769,10 +769,12 @@ private fun AppCustomizerPanel(
             "ACHIEVEMENTS" -> "Edit Gambar Menu Prestasi"
             else -> "Edit Gambar Default Galeri"
         }
+        val isLogo = slot == "LOGO"
         PhotoCropResizeDialog(
             sourceModel = srcModel,
             title = slotTitle,
-            maxBase64Chars = 100_000,
+            maxBase64Chars = if (isLogo) 100_000 else 180_000,
+            aspectRatio = if (isLogo) 1f else 16f / 9f,
             onDismiss = { pendingSlotCrop = null },
             onApply = { savedUri ->
                 when (slot) {
@@ -902,6 +904,7 @@ private fun AppCustomizerPanel(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val isLogoSlot = slotKey == "LOGO"
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -911,7 +914,7 @@ private fun AppCustomizerPanel(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.size(44.dp)
+                                modifier = if (isLogoSlot) Modifier.size(46.dp) else Modifier.width(72.dp).height(40.5.dp)
                             ) {
                                 if (previewModel != null) {
                                     AsyncImage(
@@ -929,7 +932,8 @@ private fun AppCustomizerPanel(
                             Column {
                                 Text(slotLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    text = if (uriValue.isBlank()) "Gambar bawaan aktif" else "Foto kustom aktif (tersimpan di cloud)",
+                                    text = (if (uriValue.isBlank()) "Bawaan" else "Kustom cloud") +
+                                        if (isLogoSlot) " • 1:1" else " • 16:9",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (uriValue.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else primaryColor
                                 )

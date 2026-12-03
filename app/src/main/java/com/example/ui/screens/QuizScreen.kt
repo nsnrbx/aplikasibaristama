@@ -21,16 +21,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,10 +52,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,24 +106,24 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     val canManageQuiz = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
     val quizCategories = appConfig.resolvedQuizCategories
+    val questionCountOptions = appConfig.resolvedQuizQuestionCounts
 
     var setupTab by remember { mutableIntStateOf(0) } // 0 = Mulai Kuis, 1 = Peringkat, 2 = Bank Soal (Admin/Pembina)
     var selectedCategory by remember { mutableStateOf("Semua Kategori") }
     var bankCategory by remember { mutableStateOf("Semua Kategori") }
-    var selectedCount by remember { mutableIntStateOf(5) }
-    var durationMinutes by remember { mutableIntStateOf(0) } // 0 = Tanpa Batas Waktu
+    var selectedCount by remember { mutableIntStateOf(questionCountOptions.first()) }
     var participantName by remember(activeName) { mutableStateOf(activeName) }
 
     var activeQuizQuestions by remember { mutableStateOf<List<QuizQuestion>>(emptyList()) }
     var currentIndex by remember { mutableIntStateOf(0) }
     val userAnswers = remember { mutableStateMapOf<String, String>() }
-    var secondsLeft by remember { mutableIntStateOf(0) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     var quizState by remember { mutableStateOf("SETUP") } // SETUP, RUNNING, RESULT
 
     var editingQuestion by remember { mutableStateOf<QuizQuestion?>(null) }
     var showQuestionDialog by remember { mutableStateOf(false) }
     var showEditTabsDialog by remember { mutableStateOf(false) }
+    var showEditCountsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(canManageQuiz) {
         if (!canManageQuiz && setupTab == 2) setupTab = 0
@@ -135,29 +138,16 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    LaunchedEffect(quizState, durationMinutes) {
+    LaunchedEffect(questionCountOptions) {
+        if (selectedCount !in questionCountOptions) {
+            selectedCount = questionCountOptions.first()
+        }
+    }
+
+    LaunchedEffect(quizState) {
         while (quizState == "RUNNING") {
             delay(1000L)
             elapsedSeconds++
-            if (durationMinutes > 0 && secondsLeft > 0) {
-                secondsLeft--
-                if (secondsLeft == 0) {
-                    val correct = activeQuizQuestions.count { q ->
-                        userAnswers[q.id].orEmpty().trim().equals(q.correctAnswer.trim(), ignoreCase = true)
-                    }
-                    val score = if (activeQuizQuestions.isEmpty()) 0L else ((correct * 100L) / activeQuizQuestions.size)
-                    viewModel.saveQuizAttempt(
-                        QuizAttempt(
-                            participantName = participantName.ifBlank { activeName },
-                            category = selectedCategory,
-                            score = score,
-                            totalQuestions = activeQuizQuestions.size.toLong(),
-                            durationSeconds = (durationMinutes * 60).toLong()
-                        )
-                    )
-                    quizState = "RESULT"
-                }
-            }
         }
     }
 
@@ -236,12 +226,29 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             onSelectCategory = { selectedCategory = it },
                                             onEditTabsClick = { showEditTabsDialog = true }
                                         )
-                                        Text("Jumlah Soal:", style = MaterialTheme.typography.labelLarge)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("Jumlah Soal:", style = MaterialTheme.typography.labelLarge)
+                                            if (canEditTabs) {
+                                                TextButton(
+                                                    onClick = { showEditCountsDialog = true },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.testTag("edit_quiz_counts_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Sunting Jumlah", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            listOf(5, 8, 12).forEach { cnt ->
+                                            questionCountOptions.forEach { cnt ->
                                                 FilterChip(
                                                     selected = selectedCount == cnt,
                                                     onClick = { selectedCount = cnt },
@@ -249,16 +256,21 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                 )
                                             }
                                         }
-                                        Text("Durasi Pengerjaan:", style = MaterialTheme.typography.labelLarge)
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        Surface(
+                                            color = primaryColor.copy(alpha = 0.08f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            listOf(0, 3, 5, 10).forEach { mins ->
-                                                FilterChip(
-                                                    selected = durationMinutes == mins,
-                                                    onClick = { durationMinutes = mins },
-                                                    label = { Text(if (mins == 0) "Tanpa Batas" else "$mins Menit") }
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.AllInclusive, contentDescription = null, tint = primaryColor, modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = "Tanpa batas waktu • Kerjakan isian & pilihan ganda dengan teliti.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = primaryColor
                                                 )
                                             }
                                         }
@@ -275,7 +287,6 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                     userAnswers.clear()
                                                     currentIndex = 0
                                                     elapsedSeconds = 0
-                                                    secondsLeft = if (durationMinutes > 0) durationMinutes * 60 else 0
                                                     quizState = "RUNNING"
                                                 }
                                             },
@@ -469,9 +480,6 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                 return
             }
             val currentAns = userAnswers[q.id].orEmpty()
-            val displaySeconds = if (durationMinutes > 0) secondsLeft else elapsedSeconds
-            val mins = displaySeconds / 60
-            val secs = displaySeconds % 60
 
             Column(
                 modifier = Modifier
@@ -494,11 +502,11 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Timer, contentDescription = null, tint = ScoutOnGoldContainer, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.AllInclusive, contentDescription = null, tint = ScoutOnGoldContainer, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "%02d:%02d".format(mins, secs),
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "Tanpa Batas Waktu",
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = ScoutOnGoldContainer
                             )
@@ -708,6 +716,120 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
             }
         )
     }
+
+    if (showEditCountsDialog && canEditTabs) {
+        QuizQuestionCountsEditorDialog(
+            currentCounts = questionCountOptions,
+            onDismiss = { showEditCountsDialog = false },
+            onSave = { updatedCounts ->
+                viewModel.updateQuizQuestionCounts(updatedCounts)
+                showEditCountsDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuizQuestionCountsEditorDialog(
+    currentCounts: List<Int>,
+    onDismiss: () -> Unit,
+    onSave: (List<Int>) -> Unit
+) {
+    val editableCounts = remember(currentCounts) {
+        mutableStateListOf<String>().apply { addAll(currentCounts.map { it.toString() }) }
+    }
+    var newCountText by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Atur Tab Jumlah Soal Kuis") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Sesuaikan pilihan jumlah soal yang tampil bagi siswa (angka 1–100).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                editableCounts.forEachIndexed { idx, value ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = value,
+                            onValueChange = { raw ->
+                                editableCounts[idx] = raw.filter { it.isDigit() }.take(3)
+                            },
+                            label = { Text("Opsi ${idx + 1} (Soal)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (editableCounts.size > 1) {
+                            IconButton(onClick = { editableCounts.removeAt(idx) }) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus opsi jumlah", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newCountText,
+                        onValueChange = { raw -> newCountText = raw.filter { it.isDigit() }.take(3) },
+                        label = { Text("Tambah jumlah baru") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val parsed = newCountText.toIntOrNull()
+                            if (parsed != null && parsed in 1..100 && editableCounts.size < 10) {
+                                editableCounts.add(parsed.toString())
+                                newCountText = ""
+                            }
+                        },
+                        enabled = (newCountText.toIntOrNull() ?: 0) in 1..100 && editableCounts.size < 10
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tambah")
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        editableCounts.clear()
+                        editableCounts.addAll(BaristamaAppConfig.DEFAULT_QUIZ_QUESTION_COUNTS.map { it.toString() })
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Kembalikan ke Default (5, 8, 12)")
+                }
+            }
+        },
+        confirmButton = {
+            val parsed = editableCounts.mapNotNull { it.toIntOrNull() }.filter { it in 1..100 }.distinct().sorted()
+            Button(
+                onClick = { onSave(parsed) },
+                enabled = parsed.isNotEmpty()
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
 }
 
 @Composable

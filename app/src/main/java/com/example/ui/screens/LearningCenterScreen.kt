@@ -19,14 +19,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,12 +92,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -132,6 +138,7 @@ fun LearningCenterScreen(
     val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val materialsState by viewModel.materialsState.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val materials = (materialsState as? UiState.Success)?.data.orEmpty()
 
     val learningCategories = appConfig.resolvedLearningCategories
@@ -483,7 +490,7 @@ fun LearningCenterScreen(
         }
 
         AlertDialog(
-            onDismissRequest = { showFormDialog = false },
+            onDismissRequest = { if (!isBusy) showFormDialog = false },
             title = { Text(if (editingMaterial == null) "Tambah Bahan Ajar & PDF" else "Edit Bahan Ajar") },
             text = {
                 Column(
@@ -572,14 +579,20 @@ fun LearningCenterScreen(
                             showFormDialog = false
                         }
                     },
-                    enabled = !isReadingPdf && title.trim().length >= 2 && (content.trim().length >= 2 || hasPdfAttached),
+                    enabled = !isReadingPdf && !isBusy && title.trim().length >= 2 && (content.trim().length >= 2 || hasPdfAttached),
                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
                 ) {
-                    Text("Simpan")
+                    if (isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Mengunggah...")
+                    } else {
+                        Text("Simpan")
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showFormDialog = false }) { Text("Batal") }
+                TextButton(onClick = { showFormDialog = false }, enabled = !isBusy) { Text("Batal") }
             }
         )
     }
@@ -607,6 +620,7 @@ private fun SecurePdfViewerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val primaryColor = MaterialTheme.colorScheme.primary
 
     var isLoading by remember(material.id) { mutableStateOf(true) }
@@ -614,6 +628,7 @@ private fun SecurePdfViewerDialog(
     var pageCount by remember(material.id) { mutableIntStateOf(0) }
     var currentPage by remember(material.id) { mutableIntStateOf(0) }
     var zoom by remember(material.id) { mutableFloatStateOf(1f) }
+    var viewportWidthPx by remember(material.id) { mutableIntStateOf(1080) }
     var renderedBitmap by remember(material.id) { mutableStateOf<Bitmap?>(null) }
 
     val tempPdfFile = remember(material.id) {
@@ -670,14 +685,18 @@ private fun SecurePdfViewerDialog(
         }
     }
 
-    LaunchedEffect(rendererState, currentPage, zoom) {
+    LaunchedEffect(rendererState, currentPage, zoom, viewportWidthPx) {
         val renderer = rendererState ?: return@LaunchedEffect
         if (currentPage !in 0 until renderer.pageCount) return@LaunchedEffect
         val bmp = withContext(Dispatchers.IO) {
             runCatching {
                 renderer.openPage(currentPage).use { page ->
-                    val targetW = (page.width * 1.8f * zoom).roundToInt().coerceIn(480, 2200)
-                    val targetH = (page.height * (targetW.toFloat() / page.width.toFloat())).roundToInt().coerceIn(480, 3200)
+                    val renderScale = (viewportWidthPx.toFloat() * zoom * 1.15f)
+                        .coerceIn(900f, 2400f)
+                    val targetW = renderScale.roundToInt()
+                    val targetH = (page.height * (targetW.toFloat() / page.width.toFloat()))
+                        .roundToInt()
+                        .coerceIn(600, 3400)
                     Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { canvasBmp ->
                         canvasBmp.eraseColor(AndroidColor.WHITE)
                         page.render(canvasBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -697,7 +716,6 @@ private fun SecurePdfViewerDialog(
             securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn
         )
     ) {
-        // Also enforce FLAG_SECURE directly on the Dialog's underlying Window so screenshots & screen capture are blocked on all OEMs
         val dialogView = LocalView.current
         SideEffect {
             val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
@@ -706,113 +724,172 @@ private fun SecurePdfViewerDialog(
 
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+            color = Color(0xFF181A20)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top reader bar — strictly view-only, NO download/share/export & anti-screenshot protected
+                // Top reader bar — precision alignment & anti-screenshot badge
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 2.dp
+                    shadowElevation = 3.dp
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
+                            Surface(
+                                color = primaryColor.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = primaryColor)
-                                Column {
-                                    Text(material.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    Text(material.pdfFileName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = primaryColor, modifier = Modifier.size(20.dp))
                                 }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = material.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = material.pdfFileName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             IconButton(onClick = onDismiss) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Tutup Pembaca PDF")
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
                         Surface(
                             color = primaryColor.copy(alpha = 0.1f),
-                            shape = RoundedCornerShape(999.dp)
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(13.dp), tint = primaryColor)
+                                Spacer(Modifier.width(4.dp))
                                 Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(13.dp), tint = primaryColor)
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Mode Baca Aman • Tidak Dapat Diunduh & Anti-Screenshot",
+                                    text = "Mode Baca Aman • Anti-Screenshot • Ketuk 2x untuk Zoom",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = primaryColor,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
                 }
 
-                Box(
+                // Precision theater document viewport
+                BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        .background(Color(0xFF181A20)),
                     contentAlignment = Alignment.Center
                 ) {
+                    val basePageWidthDp = (maxWidth - 24.dp).coerceAtLeast(240.dp)
+                    val measuredPx = with(density) { basePageWidthDp.toPx() }.roundToInt().coerceAtLeast(480)
+                    LaunchedEffect(measuredPx) {
+                        viewportWidthPx = measuredPx
+                    }
+
                     when {
                         isLoading -> {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator(color = primaryColor)
-                                Text("Memuat dokumen PDF...", style = MaterialTheme.typography.bodySmall)
+                                CircularProgressIndicator(color = Color.White)
+                                Text(
+                                    text = "Memuat dokumen PDF dari server...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
                             }
                         }
 
                         errorMsg != null -> {
-                            Text(
-                                text = errorMsg.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.padding(24.dp)
-                            )
+                            ) {
+                                Text(
+                                    text = errorMsg.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
                         }
 
                         renderedBitmap != null -> {
+                            val bmp = renderedBitmap!!
+                            val pageAspectRatio = (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.45f, 2.2f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .verticalScroll(rememberScrollState())
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(12.dp),
+                                    .pointerInput(material.id) {
+                                        detectTapGestures(
+                                            onDoubleTap = {
+                                                zoom = if (zoom > 1.1f) 1f else 1.75f
+                                            }
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Image(
-                                    bitmap = renderedBitmap!!.asImageBitmap(),
-                                    contentDescription = "Halaman ${currentPage + 1} dari $pageCount",
-                                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                )
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(6.dp),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier
+                                        .width(basePageWidthDp * zoom)
+                                        .aspectRatio(pageAspectRatio)
+                                ) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Halaman ${currentPage + 1} dari $pageCount",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Bottom navigation & zoom bar (clean read-only controls without "Tandai Selesai")
+                // Bottom navigation & zoom bar (balanced, crisp alignment)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 4.dp
+                    shadowElevation = 6.dp
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -823,11 +900,17 @@ private fun SecurePdfViewerDialog(
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Halaman Sebelumnya")
                             }
-                            Text(
-                                text = if (pageCount > 0) "${currentPage + 1} / $pageCount" else "- / -",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (pageCount > 0) "${currentPage + 1} / $pageCount" else "- / -",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                             IconButton(
                                 onClick = { if (currentPage < pageCount - 1) currentPage++ },
                                 enabled = currentPage < pageCount - 1
@@ -837,11 +920,21 @@ private fun SecurePdfViewerDialog(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) }) {
+                            IconButton(
+                                onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) },
+                                enabled = zoom > 1f
+                            ) {
                                 Icon(Icons.Rounded.ZoomOut, contentDescription = "Perkecil")
                             }
-                            Text("${(zoom * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
-                            IconButton(onClick = { zoom = (zoom + 0.25f).coerceAtMost(2.5f) }) {
+                            Text(
+                                text = "${(zoom * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            IconButton(
+                                onClick = { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
+                                enabled = zoom < 2.5f
+                            ) {
                                 Icon(Icons.Rounded.ZoomIn, contentDescription = "Perbesar")
                             }
                         }

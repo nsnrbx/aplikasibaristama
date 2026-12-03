@@ -723,11 +723,17 @@ private fun BaristamaAppConfig.toJsonObject(): JSONObject = JSONObject().apply {
     put("quizCategories", JSONArray(resolvedQuizCategories))
     put("agendaCategories", JSONArray(resolvedAgendaCategories))
     put("inventoryCategories", JSONArray(resolvedInventoryCategories))
+    put("quizQuestionCounts", JSONArray(resolvedQuizQuestionCounts))
 }
 
 private fun JSONArray?.toStringList(): List<String> {
     if (this == null) return emptyList()
     return List(length()) { i -> optString(i).trim() }.filter { it.isNotBlank() }
+}
+
+private fun JSONArray?.toLongList(): List<Long> {
+    if (this == null) return emptyList()
+    return List(length()) { i -> optLong(i, -1L) }.filter { it > 0L }
 }
 
 private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
@@ -761,6 +767,7 @@ private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
         learningCategories = optJSONArray("learningCategories").toStringList(),
         quizCategories = optJSONArray("quizCategories").toStringList(),
         agendaCategories = optJSONArray("agendaCategories").toStringList(),
-        inventoryCategories = optJSONArray("inventoryCategories").toStringList()
+        inventoryCategories = optJSONArray("inventoryCategories").toStringList(),
+        quizQuestionCounts = optJSONArray("quizQuestionCounts").toLongList()
     )
 }

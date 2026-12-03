@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -124,6 +125,7 @@ fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
     NavMenu.GALLERY -> Icons.Rounded.PhotoLibrary
     NavMenu.PROFILE -> Icons.Rounded.AccountCircle
     NavMenu.SETTINGS -> Icons.Rounded.Settings
+    NavMenu.ABOUT -> Icons.Rounded.Info
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -185,6 +187,7 @@ fun MainAppShell(
                 if (appConfig.studentAllowGallery) add(NavMenu.GALLERY)
                 add(NavMenu.PROFILE)
                 add(NavMenu.SETTINGS)
+                add(NavMenu.ABOUT)
             }
         }
     }
@@ -582,6 +585,7 @@ fun MainAppShell(
                                     onLockForMemberLogin = onLockForMemberLogin,
                                     onSignOut = onSignOut
                                 )
+                                NavMenu.ABOUT -> AboutAppScreen()
                             }
                         }
                         }
