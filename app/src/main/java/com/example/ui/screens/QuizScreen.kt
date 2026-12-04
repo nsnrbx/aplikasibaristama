@@ -283,7 +283,6 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             selectedCategory = selectedCategory,
                                             canEditTabs = canEditTabs,
                                             allLabel = null,
-                                            placeholderLabel = "Pilih Materi",
                                             wrapTabs = true,
                                             countsByCategory = questionCountsByCategory,
                                             onSelectCategory = { selectedCategory = it },
