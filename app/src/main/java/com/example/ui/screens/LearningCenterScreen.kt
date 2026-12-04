@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -881,7 +882,9 @@ private fun SecurePdfViewerDialog(
                         }
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("pdf_close_button")
                         ) {
                             Icon(Icons.Rounded.Close, contentDescription = "Tutup Pembaca PDF")
                         }
@@ -996,88 +999,187 @@ private fun SecurePdfViewerDialog(
                             }
                         }
                     }
-                }
 
-                // Compact, balanced bottom page & zoom dock guaranteed to fit within screen width
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 8.dp
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    // Side Left / Right floating page navigation controls overlaid cleanly on the PDF viewport
+                    if (!isLoading && errorMsg == null && pageCount > 0) {
+                        val canPrev = currentPage > 0
+                        Surface(
+                            onClick = { if (canPrev) currentPage-- },
+                            enabled = canPrev,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                                alpha = if (canPrev) 0.92f else 0.35f
+                            ),
+                            contentColor = if (canPrev) {
+                                primaryColor
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            },
+                            shadowElevation = if (canPrev) 6.dp else 0.dp,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (canPrev) {
+                                    primaryColor.copy(alpha = 0.35f)
+                                } else {
+                                    Color.White.copy(alpha = 0.16f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 6.dp)
+                                .size(48.dp)
+                                .testTag("pdf_prev_page_side_button")
                         ) {
-                            FilledTonalIconButton(
-                                onClick = { if (currentPage > 0) currentPage-- },
-                                enabled = currentPage > 0,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = primaryColor.copy(alpha = 0.14f),
-                                    contentColor = primaryColor
-                                ),
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Halaman Sebelumnya")
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text(
-                                    text = if (pageCount > 0) "${currentPage + 1}/$pageCount" else "-/-",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
+                                    contentDescription = "Halaman Sebelumnya",
+                                    modifier = Modifier.size(28.dp)
                                 )
-                            }
-                            FilledTonalIconButton(
-                                onClick = { if (currentPage < pageCount - 1) currentPage++ },
-                                enabled = currentPage < pageCount - 1,
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = primaryColor.copy(alpha = 0.14f),
-                                    contentColor = primaryColor
-                                ),
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Halaman Berikutnya")
                             }
                         }
 
+                        val canNext = currentPage < pageCount - 1
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                            onClick = { if (canNext) currentPage++ },
+                            enabled = canNext,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(
+                                alpha = if (canNext) 0.92f else 0.35f
+                            ),
+                            contentColor = if (canNext) {
+                                primaryColor
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                            },
+                            shadowElevation = if (canNext) 6.dp else 0.dp,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (canNext) {
+                                    primaryColor.copy(alpha = 0.35f)
+                                } else {
+                                    Color.White.copy(alpha = 0.16f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 6.dp)
+                                .size(48.dp)
+                                .testTag("pdf_next_page_side_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
+                                    contentDescription = "Halaman Berikutnya",
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Raised floating page & zoom dock comfortably above the bottom navigation area
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF12151C))
+                        .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 26.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(18.dp),
+                        tonalElevation = 4.dp,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(0.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                IconButton(
-                                    onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) },
-                                    enabled = zoom > 1f,
-                                    modifier = Modifier.size(40.dp)
+                                FilledTonalIconButton(
+                                    onClick = { if (currentPage > 0) currentPage-- },
+                                    enabled = currentPage > 0,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = primaryColor.copy(alpha = 0.14f),
+                                        contentColor = primaryColor
+                                    ),
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .testTag("pdf_prev_page_button")
                                 ) {
-                                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Perkecil", modifier = Modifier.size(19.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Halaman Sebelumnya")
                                 }
-                                Text(
-                                    text = "${(zoom * 100).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                                IconButton(
-                                    onClick = { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
-                                    enabled = zoom < 2.5f,
-                                    modifier = Modifier.size(40.dp)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Icon(Icons.Rounded.ZoomIn, contentDescription = "Perbesar", modifier = Modifier.size(19.dp))
+                                    Text(
+                                        text = if (pageCount > 0) "${currentPage + 1}/$pageCount" else "-/-",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { if (currentPage < pageCount - 1) currentPage++ },
+                                    enabled = currentPage < pageCount - 1,
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = primaryColor.copy(alpha = 0.14f),
+                                        contentColor = primaryColor
+                                    ),
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .testTag("pdf_next_page_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Halaman Berikutnya")
+                                }
+                            }
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(0.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) },
+                                        enabled = zoom > 1f,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("pdf_zoom_out_button")
+                                    ) {
+                                        Icon(Icons.Rounded.ZoomOut, contentDescription = "Perkecil", modifier = Modifier.size(19.dp))
+                                    }
+                                    Text(
+                                        text = "${(zoom * 100).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                    IconButton(
+                                        onClick = { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
+                                        enabled = zoom < 2.5f,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("pdf_zoom_in_button")
+                                    ) {
+                                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Perbesar", modifier = Modifier.size(19.dp))
+                                    }
                                 }
                             }
                         }

@@ -274,6 +274,7 @@ class BaristamaViewModel(
                         .onFailure { err ->
                             _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
                         }
+                    repository.purgeOrphanedStudentRecords()
                     repository.syncAllMemberLoginsForUser(currentUserId)
                 } finally {
                     _isBusy.value = false
@@ -354,14 +355,9 @@ class BaristamaViewModel(
         val cleanUser = repository.normalizeMemberUsername(account.username)
         val cleanPin = account.pinCode.trim().filter { it.isLetterOrDigit() }
         val cleanName = account.fullName.trim()
-        val duplicateUser = _cachedSnapshot.value.staffAccounts.firstOrNull {
-            it.id != account.id &&
-                repository.normalizeMemberUsername(it.username).equals(cleanUser, ignoreCase = true)
-        }
-        if (duplicateUser != null) {
-            _feedbackMessage.value = "Username \"$cleanUser\" sudah digunakan oleh ${duplicateUser.fullName}."
-            return
-        }
+        val liveAccounts = ((staffAccountsState.value as? UiState.Success)?.data
+            ?: _cachedSnapshot.value.staffAccounts)
+            .filter { it.id.isNotBlank() }
 
         val autoLinkedId = if (account.appRole == AppRole.ANGGOTA && account.linkedMemberId.isBlank()) {
             val cleanNameNorm = cleanName.replace(Regex("\\s+"), " ")
@@ -372,7 +368,29 @@ class BaristamaViewModel(
         } else {
             account.linkedMemberId.trim()
         }
+
+        val resolvedId = account.id.trim().ifBlank {
+            liveAccounts.firstOrNull { acc ->
+                (autoLinkedId.isNotBlank() && acc.linkedMemberId == autoLinkedId) ||
+                    (acc.linkedMemberId.isBlank() &&
+                        acc.appRole == AppRole.ANGGOTA &&
+                        acc.fullName.trim().replace(Regex("\\s+"), " ")
+                            .equals(cleanName.replace(Regex("\\s+"), " "), ignoreCase = true) &&
+                        repository.normalizeMemberUsername(acc.username).equals(cleanUser, ignoreCase = true))
+            }?.id.orEmpty()
+        }
+
+        val duplicateUser = liveAccounts.firstOrNull {
+            it.id != resolvedId &&
+                repository.normalizeMemberUsername(it.username).equals(cleanUser, ignoreCase = true)
+        }
+        if (duplicateUser != null) {
+            _feedbackMessage.value = "Username \"$cleanUser\" sudah digunakan oleh ${duplicateUser.fullName}."
+            return
+        }
+
         val normalizedAccount = account.copy(
+            id = resolvedId,
             username = cleanUser,
             pinCode = cleanPin,
             fullName = cleanName,
@@ -382,7 +400,13 @@ class BaristamaViewModel(
             _isBusy.value = true
             try {
                 repository.saveStaffAccount(normalizedAccount)
-                    .onSuccess {
+                    .onSuccess { savedAcc ->
+                        updatePortalSnapshot { snap ->
+                            val cleaned = snap.staffAccounts.filterNot {
+                                it.id.isBlank() || it.id == savedAcc.id
+                            }
+                            snap.copy(staffAccounts = cleaned + savedAcc)
+                        }
                         _feedbackMessage.value = "Akun login \"$cleanUser\" berhasil disimpan & siap digunakan online!"
                     }
                     .onFailure { err ->
@@ -430,8 +454,72 @@ class BaristamaViewModel(
     fun saveMember(member: ScoutMember) =
         runMutation("Data anggota disimpan") { repository.saveMember(member) }
 
-    fun deleteMember(id: String) =
-        runMutation("Anggota dihapus") { repository.deleteMember(id) }
+    fun deleteMember(id: String) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
+            return
+        }
+        updatePortalSnapshot { snap ->
+            snap.copy(
+                members = snap.members.filterNot { it.id == id },
+                staffAccounts = snap.staffAccounts.filterNot { it.linkedMemberId == id },
+                records = snap.records.filterNot { it.memberId == id }
+            )
+        }
+        runMutation("Data anggota, presensi, dan akun PIN terkait berhasil dihapus") {
+            repository.deleteMember(id)
+        }
+    }
+
+    fun clearAllPinAccounts() {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin yang terhubung ke akun Google."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.clearAllPinAccounts()
+                    .onSuccess { count ->
+                        updatePortalSnapshot { snap -> snap.copy(staffAccounts = emptyList()) }
+                        _feedbackMessage.value = if (count > 0) {
+                            "$count akun PIN berhasil dibersihkan."
+                        } else {
+                            "Daftar akun PIN sudah bersih."
+                        }
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal membersihkan akun PIN."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun clearAllAttendanceData() {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.clearAllAttendanceData()
+                    .onSuccess {
+                        updatePortalSnapshot { snap ->
+                            snap.copy(sessions = emptyList(), records = emptyList())
+                        }
+                        _feedbackMessage.value = "Seluruh data sesi dan presensi siswa berhasil dibersihkan."
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal membersihkan data presensi."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
 
     fun saveStudentOwnProfile(
         member: ScoutMember,

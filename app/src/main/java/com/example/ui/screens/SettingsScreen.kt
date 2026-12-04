@@ -143,6 +143,7 @@ fun SettingsScreen(
     var editingAccount by remember { mutableStateOf<StaffAccount?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showClearAllPinsConfirm by remember { mutableStateOf(false) }
     var showResetConfigConfirm by remember { mutableStateOf(false) }
     var pendingDeleteStaffAccount by remember { mutableStateOf<StaffAccount?>(null) }
 
@@ -446,6 +447,20 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text("Sinkronkan Semua Akun Login ke Server")
                             }
+                            if (staffList.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { showClearAllPinsConfirm = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("clear_all_pin_accounts_button")
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Bersihkan Semua Akun PIN (${staffList.size})")
+                                }
+                            }
                         }
                     }
                 }
@@ -716,6 +731,18 @@ fun SettingsScreen(
             onConfirm = {
                 viewModel.deleteStaffAccount(acc.id)
                 pendingDeleteStaffAccount = null
+            }
+        )
+    }
+
+    if (showClearAllPinsConfirm) {
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Semua akun Username & PIN siswa (${staffList.size} akun) akan dihapus permanen agar daftar akun bersih.",
+            onDismiss = { showClearAllPinsConfirm = false },
+            onConfirm = {
+                viewModel.clearAllPinAccounts()
+                showClearAllPinsConfirm = false
             }
         )
     }
@@ -1176,22 +1203,42 @@ fun StaffAccountDialog(
     onDismiss: () -> Unit,
     onSave: (StaffAccount) -> Unit
 ) {
-    var username by remember {
+    var username by remember(initial?.id, initial?.linkedMemberId, initial?.username) {
         mutableStateOf((initial?.username ?: "").trim().filterNot { it.isWhitespace() }.removePrefix("@"))
     }
-    var fullName by remember { mutableStateOf(initial?.fullName ?: "") }
-    var pinCode by remember { mutableStateOf(initial?.pinCode ?: "") }
-    var roleName by remember { mutableStateOf(initial?.appRole?.name ?: AppRole.ANGGOTA.name) }
-    var linkedMemberId by remember { mutableStateOf(initial?.linkedMemberId ?: "") }
-    var active by remember { mutableStateOf(initial?.active ?: true) }
+    var fullName by remember(initial?.id, initial?.linkedMemberId, initial?.fullName) {
+        mutableStateOf(initial?.fullName ?: "")
+    }
+    var pinCode by remember(initial?.id, initial?.linkedMemberId, initial?.pinCode) {
+        mutableStateOf(initial?.pinCode ?: "")
+    }
+    var roleName by remember(initial?.id, initial?.linkedMemberId, initial?.role) {
+        mutableStateOf(initial?.appRole?.name ?: AppRole.ANGGOTA.name)
+    }
+    var linkedMemberId by remember(initial?.id, initial?.linkedMemberId) {
+        mutableStateOf(initial?.linkedMemberId ?: "")
+    }
+    var active by remember(initial?.id, initial?.linkedMemberId, initial?.active) {
+        mutableStateOf(initial?.active ?: true)
+    }
 
     val cleanUsername = username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
     val cleanPin = pinCode.trim().filter { it.isLetterOrDigit() }
-    val isDuplicateUsername = cleanUsername.length >= 2 && existingAccounts.any { acc ->
-        acc.id != initial?.id &&
-            acc.username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
-                .equals(cleanUsername, ignoreCase = true)
+    val editingId = initial?.id?.trim().orEmpty()
+    val duplicateOwner = if (cleanUsername.length >= 2) {
+        existingAccounts.firstOrNull { acc ->
+            val accId = acc.id.trim()
+            val isSameAccount = (editingId.isNotBlank() && accId == editingId) ||
+                (editingId.isBlank() && linkedMemberId.isNotBlank() && acc.linkedMemberId == linkedMemberId)
+            accId.isNotBlank() &&
+                !isSameAccount &&
+                acc.username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
+                    .equals(cleanUsername, ignoreCase = true)
+        }
+    } else {
+        null
     }
+    val isDuplicateUsername = duplicateOwner != null
 
     val memberOptions = listOf("Tidak Terhubung") + members.map { "${it.fullName} (${it.nia})" }
     val selectedMemberLabel = members.firstOrNull { it.id == linkedMemberId }
@@ -1200,7 +1247,7 @@ fun StaffAccountDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial?.id.isNullOrBlank()) "Buat Akun Login (Username & PIN)" else "Edit Akun Login") },
+        title = { Text(if (editingId.isBlank()) "Buat Akun Login (Username & PIN)" else "Edit Akun Login") },
         text = {
             Column(
                 modifier = Modifier
@@ -1221,8 +1268,8 @@ fun StaffAccountDialog(
                     label = { Text("Username (tanpa spasi & @)") },
                     supportingText = {
                         Text(
-                            if (isDuplicateUsername) {
-                                "Username \"$cleanUsername\" sudah digunakan akun lain."
+                            if (duplicateOwner != null) {
+                                "Username \"$cleanUsername\" sudah digunakan oleh ${duplicateOwner.fullName}."
                             } else {
                                 "Siswa mengetik username ini tanpa tanda @."
                             },

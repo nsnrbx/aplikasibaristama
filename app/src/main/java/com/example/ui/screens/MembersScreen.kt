@@ -143,6 +143,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     var quickPhotoSourceModel by remember { mutableStateOf<Any?>(null) }
     var pendingDeleteMember by remember { mutableStateOf<ScoutMember?>(null) }
     var pendingDeleteStaff by remember { mutableStateOf<StaffAccount?>(null) }
+    var showClearAllPinsConfirm by remember { mutableStateOf(false) }
 
     val quickPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -364,7 +365,13 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                             }
                         } else {
                             items(filteredMembers, key = { it.id }) { member ->
-                                val linkedAccount = accountByMemberId[member.id]
+                                val linkedAccount = accountByMemberId[member.id] ?: staffAccounts.firstOrNull { acc ->
+                                    acc.linkedMemberId.isBlank() && acc.appRole == AppRole.ANGGOTA && (
+                                        acc.fullName.trim().replace(Regex("\\s+"), " ")
+                                            .equals(member.fullName.trim().replace(Regex("\\s+"), " "), ignoreCase = true) ||
+                                            acc.username.trim().removePrefix("@").equals(member.nia.trim(), ignoreCase = true)
+                                        )
+                                }?.copy(linkedMemberId = member.id)
                                 MemberCardRow(
                                     member = member,
                                     linkedAccount = linkedAccount,
@@ -436,7 +443,13 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                             }
                         } else {
                             items(filteredAlumni, key = { it.id }) { member ->
-                                val linkedAccount = accountByMemberId[member.id]
+                                val linkedAccount = accountByMemberId[member.id] ?: staffAccounts.firstOrNull { acc ->
+                                    acc.linkedMemberId.isBlank() && acc.appRole == AppRole.ANGGOTA && (
+                                        acc.fullName.trim().replace(Regex("\\s+"), " ")
+                                            .equals(member.fullName.trim().replace(Regex("\\s+"), " "), ignoreCase = true) ||
+                                            acc.username.trim().removePrefix("@").equals(member.nia.trim(), ignoreCase = true)
+                                        )
+                                }?.copy(linkedMemberId = member.id)
                                 MemberCardRow(
                                     member = member,
                                     linkedAccount = linkedAccount,
@@ -515,6 +528,20 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                         Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("Sinkronkan Semua Akun Login ke Server")
+                                    }
+                                    if (staffAccounts.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = { showClearAllPinsConfirm = true },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("clear_all_pin_members_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Bersihkan Semua Akun PIN (${staffAccounts.size})")
+                                        }
                                     }
                                 }
                             }
@@ -905,6 +932,18 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
             onConfirm = {
                 viewModel.deleteStaffAccount(acc.id)
                 pendingDeleteStaff = null
+            }
+        )
+    }
+
+    if (showClearAllPinsConfirm) {
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Semua akun Username & PIN (${staffAccounts.size} akun) akan dihapus permanen agar daftar akun bersih.",
+            onDismiss = { showClearAllPinsConfirm = false },
+            onConfirm = {
+                viewModel.clearAllPinAccounts()
+                showClearAllPinsConfirm = false
             }
         )
     }

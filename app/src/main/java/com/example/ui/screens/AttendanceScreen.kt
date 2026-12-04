@@ -142,6 +142,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
     var showQuickManualDialog by remember { mutableStateOf(false) }
     var qrSessionForDialog by remember { mutableStateOf<AttendanceSession?>(null) }
     var pendingDeleteSession by remember { mutableStateOf<AttendanceSession?>(null) }
+    var showClearAllAttendanceConfirm by remember { mutableStateOf(false) }
 
     val draftStatuses = remember { mutableStateMapOf<String, AttendanceStatus>() }
     val draftNotes = remember { mutableStateMapOf<String, String>() }
@@ -718,12 +719,29 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                 }
             }
         } else {
-            val memberLookup = remember(members) { members.associateBy { it.id } }
+            val allRoster = (membersState as? UiState.Success)?.data.orEmpty()
+            val memberLookup = remember(allRoster) { allRoster.associateBy { it.id } }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (sessions.isNotEmpty() || allRecords.isNotEmpty()) {
+                    item {
+                        OutlinedButton(
+                            onClick = { showClearAllAttendanceConfirm = true },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("clear_all_attendance_button")
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Bersihkan Semua Data Presensi")
+                        }
+                    }
+                }
                 if (sessions.isEmpty()) {
                     item {
                         EmptyStatePanel(
@@ -736,8 +754,9 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                     items(sessions, key = { it.id }) { session ->
                         val sessionDate = DateUtils.formatDdMmYyyy(session.date)
                         val sesRecs = allRecords.filter {
-                            it.sessionId == session.id ||
-                                (it.sessionId.isBlank() && DateUtils.formatDdMmYyyy(it.date) == sessionDate)
+                            (it.sessionId == session.id ||
+                                (it.sessionId.isBlank() && DateUtils.formatDdMmYyyy(it.date) == sessionDate)) &&
+                                it.memberId in memberLookup
                         }
                         val h = sesRecs.count { it.attendanceStatus == AttendanceStatus.HADIR }
                         val iz = sesRecs.count { it.attendanceStatus == AttendanceStatus.IZIN }
@@ -1030,11 +1049,27 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
 
     pendingDeleteSession?.let { ses ->
         DeleteConfirmDialog(
+            title = "Hapus data ini?",
             message = "Hapus riwayat absensi \"${ses.topic}\" (${DateUtils.formatDdMmYyyy(ses.date)})?",
             onDismiss = { pendingDeleteSession = null },
             onConfirm = {
                 viewModel.deleteAttendanceSession(ses.id)
                 pendingDeleteSession = null
+            }
+        )
+    }
+
+    if (showClearAllAttendanceConfirm) {
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Semua data sesi dan rekap kehadiran siswa pada menu presensi akan dihapus permanen agar bersih.",
+            onDismiss = { showClearAllAttendanceConfirm = false },
+            onConfirm = {
+                viewModel.clearAllAttendanceData()
+                editingSessionId = ""
+                draftStatuses.clear()
+                draftNotes.clear()
+                showClearAllAttendanceConfirm = false
             }
         )
     }

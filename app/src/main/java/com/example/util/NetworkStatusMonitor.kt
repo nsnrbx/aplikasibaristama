@@ -44,7 +44,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,9 +58,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.AppThemeMode
 import com.example.ui.theme.LocalBaristamaConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
@@ -82,12 +85,27 @@ data class NetworkStatus(
 
 private const val PROBE_HOST = "firestore.googleapis.com"
 private const val PROBE_PORT = 443
-private const val PROBE_TIMEOUT_MS = 2600
-private const val LAG_THRESHOLD_MS = 950L
+private const val FALLBACK_PROBE_HOST = "8.8.8.8"
+private const val FALLBACK_PROBE_PORT = 53
+private const val PROBE_TIMEOUT_MS = 1800
+private const val LAG_THRESHOLD_MS = 850L
 
-private fun readActiveNetworkInfo(cm: ConnectivityManager): Triple<Boolean, Boolean, Pair<Int, String>> {
-    val activeNetwork = cm.activeNetwork ?: return Triple(false, false, 0 to "")
-    val caps = cm.getNetworkCapabilities(activeNetwork) ?: return Triple(false, false, 0 to "")
+private data class NetworkSnapshotInfo(
+    val hasInternet: Boolean,
+    val isValidated: Boolean,
+    val downstreamKbps: Int,
+    val transportLabel: String
+)
+
+private fun extractNetworkInfo(caps: NetworkCapabilities?): NetworkSnapshotInfo {
+    if (caps == null) {
+        return NetworkSnapshotInfo(
+            hasInternet = false,
+            isValidated = false,
+            downstreamKbps = 0,
+            transportLabel = "Tidak ada jaringan"
+        )
+    }
     val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     val isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     val downstreamKbps = caps.linkDownstreamBandwidthKbps
@@ -97,25 +115,39 @@ private fun readActiveNetworkInfo(cm: ConnectivityManager): Triple<Boolean, Bool
         caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
         else -> "Jaringan"
     }
-    return Triple(hasInternet, isValidated, downstreamKbps to transport)
+    return NetworkSnapshotInfo(
+        hasInternet = hasInternet,
+        isValidated = isValidated,
+        downstreamKbps = downstreamKbps,
+        transportLabel = if (hasInternet) transport else "Tidak ada jaringan"
+    )
 }
 
-private suspend fun measureTcpLatencyMs(cm: ConnectivityManager): Long? = withContext(Dispatchers.IO) {
+private fun readActiveNetworkInfo(cm: ConnectivityManager): NetworkSnapshotInfo {
+    val activeNetwork = cm.activeNetwork ?: return extractNetworkInfo(null)
+    val caps = cm.getNetworkCapabilities(activeNetwork)
+    return extractNetworkInfo(caps)
+}
+
+private suspend fun measureTcpLatencyMs(
+    cm: ConnectivityManager,
+    host: String = PROBE_HOST,
+    port: Int = PROBE_PORT
+): Long? = withContext(Dispatchers.IO) {
     val start = System.currentTimeMillis()
     runCatching {
         val activeNet = cm.activeNetwork
         val socket = activeNet?.socketFactory?.createSocket() ?: Socket()
         socket.use { s ->
-            s.connect(InetSocketAddress(PROBE_HOST, PROBE_PORT), PROBE_TIMEOUT_MS)
+            s.connect(InetSocketAddress(host, port), PROBE_TIMEOUT_MS)
         }
         (System.currentTimeMillis() - start).coerceAtLeast(1L)
     }.getOrNull()
 }
 
 private suspend fun evaluateCurrentNetworkStatus(cm: ConnectivityManager): NetworkStatus {
-    val (hasInternet, isValidated, extra) = readActiveNetworkInfo(cm)
-    val (downstreamKbps, transport) = extra
-    if (!hasInternet) {
+    val info = readActiveNetworkInfo(cm)
+    if (!info.hasInternet) {
         return NetworkStatus(
             quality = NetworkQuality.OFFLINE,
             latencyMs = null,
@@ -123,85 +155,155 @@ private suspend fun evaluateCurrentNetworkStatus(cm: ConnectivityManager): Netwo
         )
     }
 
-    val latency = measureTcpLatencyMs(cm)
+    val primaryLatency = measureTcpLatencyMs(cm, PROBE_HOST, PROBE_PORT)
+    if (primaryLatency == null) {
+        // Double-check reachability on DNS port to separate "connected to Wi-Fi without internet" from "lagging"
+        val fallbackLatency = measureTcpLatencyMs(cm, FALLBACK_PROBE_HOST, FALLBACK_PROBE_PORT)
+        val quality = if (fallbackLatency == null && !info.isValidated) {
+            NetworkQuality.OFFLINE
+        } else {
+            NetworkQuality.LAGGING
+        }
+        return NetworkStatus(
+            quality = quality,
+            latencyMs = fallbackLatency,
+            transportLabel = info.transportLabel
+        )
+    }
+
     val quality = when {
-        latency == null -> NetworkQuality.LAGGING
-        !isValidated -> NetworkQuality.LAGGING
-        latency >= LAG_THRESHOLD_MS -> NetworkQuality.LAGGING
-        downstreamKbps in 1..900 -> NetworkQuality.LAGGING
+        !info.isValidated -> NetworkQuality.LAGGING
+        primaryLatency >= LAG_THRESHOLD_MS -> NetworkQuality.LAGGING
+        info.downstreamKbps in 1..900 -> NetworkQuality.LAGGING
         else -> NetworkQuality.ONLINE
     }
 
     return NetworkStatus(
         quality = quality,
-        latencyMs = latency,
-        transportLabel = transport
+        latencyMs = primaryLatency,
+        transportLabel = info.transportLabel
     )
 }
 
 @Composable
 fun rememberNetworkStatus(): Pair<NetworkStatus, () -> Unit> {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val cm = remember(context) {
         context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     }
 
     var status by remember {
-        val (hasInternet, isValidated, extra) = readActiveNetworkInfo(cm)
+        val info = readActiveNetworkInfo(cm)
         val initialQuality = when {
-            !hasInternet -> NetworkQuality.OFFLINE
-            !isValidated -> NetworkQuality.LAGGING
+            !info.hasInternet -> NetworkQuality.OFFLINE
+            !info.isValidated -> NetworkQuality.LAGGING
             else -> NetworkQuality.ONLINE
         }
         mutableStateOf(
             NetworkStatus(
                 quality = initialQuality,
-                transportLabel = extra.second
+                transportLabel = info.transportLabel
             )
         )
     }
-    var refreshTrigger by remember { mutableIntStateOf(0) }
 
-    DisposableEffect(cm) {
-        val callback = object : ConnectivityManager.NetworkCallback() {
+    // Conflated channel safely receives ConnectivityManager Binder callbacks from any thread without dropping updates
+    val probeRequests = remember { Channel<Unit>(Channel.CONFLATED) }
+
+    DisposableEffect(cm, lifecycleOwner) {
+        val defaultCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                refreshTrigger++
+                probeRequests.trySend(Unit)
             }
 
             override fun onLost(network: Network) {
-                refreshTrigger++
+                probeRequests.trySend(Unit)
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                refreshTrigger++
+                val info = extractNetworkInfo(networkCapabilities)
+                if (!info.hasInternet) {
+                    status = NetworkStatus(
+                        quality = NetworkQuality.OFFLINE,
+                        latencyMs = null,
+                        transportLabel = info.transportLabel,
+                        isChecking = false
+                    )
+                }
+                probeRequests.trySend(Unit)
             }
 
             override fun onUnavailable() {
-                refreshTrigger++
+                status = NetworkStatus(
+                    quality = NetworkQuality.OFFLINE,
+                    latencyMs = null,
+                    transportLabel = "Tidak ada jaringan",
+                    isChecking = false
+                )
+                probeRequests.trySend(Unit)
             }
         }
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        runCatching { cm.registerNetworkCallback(request, callback) }
+
+        // Prefer registerDefaultNetworkCallback (API 24+) so active network switches/losses trigger instantaneously
+        val registeredDefault = runCatching {
+            cm.registerDefaultNetworkCallback(defaultCallback)
+            true
+        }.getOrDefault(false)
+
+        if (!registeredDefault) {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            runCatching { cm.registerNetworkCallback(request, defaultCallback) }
+        }
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START) {
+                probeRequests.trySend(Unit)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+        // Trigger initial probe right away
+        probeRequests.trySend(Unit)
+
         onDispose {
-            runCatching { cm.unregisterNetworkCallback(callback) }
+            runCatching { cm.unregisterNetworkCallback(defaultCallback) }
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
         }
     }
 
-    LaunchedEffect(refreshTrigger) {
-        status = status.copy(isChecking = true)
-        status = evaluateCurrentNetworkStatus(cm).copy(isChecking = false)
+    // Immediate reactive probe loop whenever connectivity events or manual tap arrive
+    LaunchedEffect(probeRequests) {
+        for (signal in probeRequests) {
+            val quickInfo = readActiveNetworkInfo(cm)
+            if (!quickInfo.hasInternet) {
+                status = NetworkStatus(
+                    quality = NetworkQuality.OFFLINE,
+                    latencyMs = null,
+                    transportLabel = "Tidak ada jaringan",
+                    isChecking = false
+                )
+            } else {
+                status = status.copy(
+                    transportLabel = quickInfo.transportLabel,
+                    isChecking = true
+                )
+                status = evaluateCurrentNetworkStatus(cm).copy(isChecking = false)
+            }
+        }
     }
 
-    LaunchedEffect(Unit) {
+    // Automatic continuous health check every 2.5s so lag, disconnects, and recoveries update without manual tapping
+    LaunchedEffect(cm) {
         while (true) {
-            delay(12_000L)
-            status = evaluateCurrentNetworkStatus(cm)
+            delay(2_500L)
+            status = evaluateCurrentNetworkStatus(cm).copy(isChecking = false)
         }
     }
 
-    return status to { refreshTrigger++ }
+    return status to { probeRequests.trySend(Unit) }
 }
 
 @Composable
@@ -274,7 +376,7 @@ fun NetworkStatusBanner(
     }
 
     val subtitleText = when (status.quality) {
-        NetworkQuality.ONLINE -> "Sinkronisasi data cloud aktif secara berkala"
+        NetworkQuality.ONLINE -> "Sinkronisasi data cloud aktif secara otomatis"
         NetworkQuality.LAGGING -> "Koneksi melambat • Terus menyinkronkan data ke server"
         NetworkQuality.OFFLINE -> "Aktifkan Wi-Fi / Data Seluler HP agar akun & data Baristama terhubung online."
     }

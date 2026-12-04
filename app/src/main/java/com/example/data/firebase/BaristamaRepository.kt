@@ -476,6 +476,19 @@ class BaristamaRepository(
         return try {
             val activeUid = requireUserId()
             check(activeUid == uid) { "Sesi pengguna berubah." }
+            val staffDocs = userDoc(uid).collection("staffAccounts").get().await()
+            staffDocs.documents.forEach { doc ->
+                val uname = doc.getString("username").orEmpty()
+                val pin = doc.getString("pinCode").orEmpty()
+                if (uname.isNotBlank() && pin.isNotBlank()) {
+                    listOf(
+                        computeMemberLoginKey(uname, pin),
+                        computeMemberLoginKey(normalizeMemberUsername(uname), pin)
+                    ).distinct().forEach { loginKey ->
+                        runCatching { db.collection("memberLogins").document(loginKey).delete().await() }
+                    }
+                }
+            }
             val collections = listOf(
                 "staffAccounts", "members", "attendanceSessions", "attendanceRecords",
                 "learningMaterials", "quizQuestions", "quizAttempts", "agendaEvents",
@@ -755,7 +768,7 @@ class BaristamaRepository(
     }
 
     // Staff Accounts
-    suspend fun saveStaffAccount(account: StaffAccount): Result<Unit> {
+    suspend fun saveStaffAccount(account: StaffAccount): Result<StaffAccount> {
         val cleanUsername = normalizeMemberUsername(account.username).take(60)
         val cleanPin = account.pinCode.trim().filter { it.isLetterOrDigit() }.take(20)
         val cleanFullName = account.fullName.trim().take(120)
@@ -776,7 +789,46 @@ class BaristamaRepository(
             } else {
                 account.linkedMemberId.trim()
             }
+
+            // Read latest staffAccounts so stale cache never causes false duplicate conflicts or duplicate records
+            val currentStaffDocs = runCatching {
+                withTimeout(7_000L) { userDoc(uid).collection("staffAccounts").get(Source.SERVER).await() }
+            }.getOrElse {
+                runCatching { userDoc(uid).collection("staffAccounts").get().await() }.getOrNull()
+            }?.documents.orEmpty()
+
+            var targetDocId = account.id.trim()
+            if (targetDocId.isBlank()) {
+                val reusableDoc = currentStaffDocs.firstOrNull { doc ->
+                    val existingLinkedId = doc.getString("linkedMemberId").orEmpty().trim()
+                    val existingName = doc.getString("fullName").orEmpty().trim().replace(Regex("\\s+"), " ")
+                    val existingUsername = normalizeMemberUsername(doc.getString("username").orEmpty())
+                    val existingRole = AppRole.fromRaw(doc.getString("role"))
+                    (resolvedLinkedId.isNotBlank() && existingLinkedId == resolvedLinkedId) ||
+                        (existingLinkedId.isBlank() &&
+                            existingRole == AppRole.ANGGOTA &&
+                            existingName.equals(normalizedTargetName, ignoreCase = true) &&
+                            existingUsername.equals(cleanUsername, ignoreCase = true))
+                }
+                if (reusableDoc != null) {
+                    targetDocId = reusableDoc.id
+                }
+            }
+
+            val conflictDoc = currentStaffDocs.firstOrNull { doc ->
+                doc.id != targetDocId &&
+                    normalizeMemberUsername(doc.getString("username").orEmpty())
+                        .equals(cleanUsername, ignoreCase = true)
+            }
+            if (conflictDoc != null) {
+                val conflictName = conflictDoc.getString("fullName").orEmpty().ifBlank { cleanUsername }
+                throw IllegalArgumentException(
+                    "Username \"$cleanUsername\" sudah digunakan oleh $conflictName."
+                )
+            }
+
             val resolvedAccount = account.copy(
+                id = targetDocId,
                 userId = uid,
                 username = cleanUsername,
                 pinCode = cleanPin,
@@ -787,6 +839,7 @@ class BaristamaRepository(
                 val docRef = userDoc(uid).collection("staffAccounts").document()
                 upsertMemberLoginIndex(uid, docRef.id, resolvedAccount)
                 docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                Result.success(resolvedAccount.copy(id = docRef.id))
             } else {
                 val docRef = userDoc(uid).collection("staffAccounts").document(resolvedAccount.id)
                 val oldSnap = runCatching { docRef.get().await() }.getOrNull()
@@ -803,9 +856,13 @@ class BaristamaRepository(
                         runCatching { db.collection("memberLogins").document(staleKey).delete().await() }
                     }
                 }
-                docRef.update(resolvedAccount.toUpdateMap()).await()
+                if (oldSnap?.exists() == true) {
+                    docRef.update(resolvedAccount.toUpdateMap()).await()
+                } else {
+                    docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                }
+                Result.success(resolvedAccount)
             }
-            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -879,7 +936,225 @@ class BaristamaRepository(
         return saveRes.map { }
     }
 
-    suspend fun deleteMember(id: String): Result<Unit> = deleteDoc("members", id)
+    suspend fun deleteMember(id: String): Result<Unit> {
+        val cleanId = id.trim()
+        if (cleanId.isBlank()) return Result.failure(IllegalArgumentException("ID anggota kosong"))
+        return try {
+            val uid = requireUserId()
+            // Read student name & NIA BEFORE deleting doc so we can also clear any unlinked PIN account for that student
+            val memberSnap = runCatching {
+                userDoc(uid).collection("members").document(cleanId).get().await()
+            }.getOrNull()
+            val targetNameNorm = memberSnap?.getString("fullName")
+                ?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+            val targetNia = memberSnap?.getString("nia")?.trim().orEmpty()
+
+            // 1. Delete linked (and legacy unlinked matching) PIN accounts & their public memberLogins entries
+            val allStaffDocs = runCatching {
+                userDoc(uid).collection("staffAccounts").get().await().documents
+            }.getOrDefault(emptyList())
+            val matchingStaffDocs = allStaffDocs.filter { doc ->
+                val linkedId = doc.getString("linkedMemberId").orEmpty().trim()
+                val role = AppRole.fromRaw(doc.getString("role"))
+                val accName = doc.getString("fullName").orEmpty().trim().replace(Regex("\\s+"), " ")
+                val accUser = normalizeMemberUsername(doc.getString("username").orEmpty())
+                linkedId == cleanId || (
+                    linkedId.isBlank() &&
+                        role == AppRole.ANGGOTA &&
+                        (
+                            (targetNameNorm.isNotBlank() && accName.equals(targetNameNorm, ignoreCase = true)) ||
+                                (targetNia.isNotBlank() && accUser.equals(targetNia, ignoreCase = true))
+                            )
+                    )
+            }
+            matchingStaffDocs.forEach { doc ->
+                val uname = doc.getString("username").orEmpty()
+                val pin = doc.getString("pinCode").orEmpty()
+                if (uname.isNotBlank() && pin.isNotBlank()) {
+                    listOf(
+                        computeMemberLoginKey(uname, pin),
+                        computeMemberLoginKey(normalizeMemberUsername(uname), pin)
+                    ).distinct().forEach { loginKey ->
+                        runCatching { db.collection("memberLogins").document(loginKey).delete().await() }
+                    }
+                }
+                runCatching { doc.reference.delete().await() }
+            }
+
+            // 2. Delete all attendance records belonging to this student so Presensi stays clear
+            val memberAttendanceDocs = runCatching {
+                userDoc(uid).collection("attendanceRecords")
+                    .whereEqualTo("memberId", cleanId)
+                    .get()
+                    .await()
+                    .documents
+            }.getOrDefault(emptyList())
+            memberAttendanceDocs.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+
+            // 3. Delete all assessments belonging to this student so no orphan memberId appears
+            val memberAssessmentDocs = runCatching {
+                userDoc(uid).collection("assessments")
+                    .whereEqualTo("memberId", cleanId)
+                    .get()
+                    .await()
+                    .documents
+            }.getOrDefault(emptyList())
+            memberAssessmentDocs.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+
+            // 4. Delete member profile document itself
+            userDoc(uid).collection("members").document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/members/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllPinAccounts(): Result<Int> {
+        return try {
+            val uid = requireUserId()
+            val staffDocs = userDoc(uid).collection("staffAccounts").get().await().documents
+            staffDocs.forEach { doc ->
+                val uname = doc.getString("username").orEmpty()
+                val pin = doc.getString("pinCode").orEmpty()
+                if (uname.isNotBlank() && pin.isNotBlank()) {
+                    listOf(
+                        computeMemberLoginKey(uname, pin),
+                        computeMemberLoginKey(normalizeMemberUsername(uname), pin)
+                    ).distinct().forEach { loginKey ->
+                        runCatching { db.collection("memberLogins").document(loginKey).delete().await() }
+                    }
+                }
+            }
+            staffDocs.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(staffDocs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/staffAccounts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllAttendanceData(): Result<Int> {
+        return try {
+            val uid = requireUserId()
+            val recordDocs = userDoc(uid).collection("attendanceRecords").get().await().documents
+            recordDocs.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            val sessionDocs = userDoc(uid).collection("attendanceSessions").get().await().documents
+            sessionDocs.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(recordDocs.size + sessionDocs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/attendanceSessions")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Automatically prunes orphaned student attendanceRecords & linked staffAccounts whose member
+     * no longer exists on the server so deleted students don't clutter Presensi or block PIN usernames.
+     */
+    suspend fun purgeOrphanedStudentRecords(): Result<Int> {
+        return try {
+            val uid = requireUserId()
+            // Strictly require Source.SERVER for members so we never purge based on an incomplete offline cache
+            val serverMembers = withTimeout(10_000L) {
+                userDoc(uid).collection("members").get(Source.SERVER).await()
+            }
+            val validMemberIds = serverMembers.documents.map { it.id }.toSet()
+            var removedCount = 0
+
+            val serverRecords = runCatching {
+                withTimeout(10_000L) {
+                    userDoc(uid).collection("attendanceRecords").get(Source.SERVER).await()
+                }
+            }.getOrNull()
+            val orphanedRecords = serverRecords?.documents?.filter { doc ->
+                val memberId = doc.getString("memberId").orEmpty().trim()
+                memberId.isNotBlank() && memberId !in validMemberIds
+            }.orEmpty()
+            orphanedRecords.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+                removedCount += chunk.size
+            }
+
+            val serverStaff = runCatching {
+                withTimeout(10_000L) {
+                    userDoc(uid).collection("staffAccounts").get(Source.SERVER).await()
+                }
+            }.getOrNull()
+            val orphanedStaff = serverStaff?.documents?.filter { doc ->
+                val linkedMemberId = doc.getString("linkedMemberId").orEmpty().trim()
+                linkedMemberId.isNotBlank() && linkedMemberId !in validMemberIds
+            }.orEmpty()
+            orphanedStaff.forEach { doc ->
+                val uname = doc.getString("username").orEmpty()
+                val pin = doc.getString("pinCode").orEmpty()
+                if (uname.isNotBlank() && pin.isNotBlank()) {
+                    listOf(
+                        computeMemberLoginKey(uname, pin),
+                        computeMemberLoginKey(normalizeMemberUsername(uname), pin)
+                    ).distinct().forEach { loginKey ->
+                        runCatching { db.collection("memberLogins").document(loginKey).delete().await() }
+                    }
+                }
+            }
+            orphanedStaff.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+                removedCount += chunk.size
+            }
+
+            val serverAssessments = runCatching {
+                withTimeout(10_000L) {
+                    userDoc(uid).collection("assessments").get(Source.SERVER).await()
+                }
+            }.getOrNull()
+            val orphanedAssessments = serverAssessments?.documents?.filter { doc ->
+                val memberId = doc.getString("memberId").orEmpty().trim()
+                memberId.isNotBlank() && memberId !in validMemberIds
+            }.orEmpty()
+            orphanedAssessments.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+                removedCount += chunk.size
+            }
+
+            Result.success(removedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun updateStudentProfile(
         hostUserId: String,
@@ -1047,10 +1322,12 @@ class BaristamaRepository(
                 .whereEqualTo("sessionId", sessionId)
                 .get()
                 .await()
-            val batch = db.batch()
-            records.documents.forEach { batch.delete(it.reference) }
-            batch.delete(userDoc(uid).collection("attendanceSessions").document(sessionId))
-            batch.commit().await()
+            records.documents.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            userDoc(uid).collection("attendanceSessions").document(sessionId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
