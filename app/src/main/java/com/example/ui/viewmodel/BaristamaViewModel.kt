@@ -268,12 +268,18 @@ class BaristamaViewModel(
     init {
         if (currentUserId.isNotBlank() && initialPinAccount == null) {
             viewModelScope.launch {
-                _isBusy.value = true
-                repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
-                    .onFailure { err ->
-                        _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
-                    }
-                _isBusy.value = false
+                try {
+                    _isBusy.value = true
+                    repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
+                        .onFailure { err ->
+                            _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
+                        }
+                } finally {
+                    _isBusy.value = false
+                }
+            }
+            viewModelScope.launch {
+                repository.syncAllMemberLoginsForUser(currentUserId)
             }
         }
     }
@@ -307,13 +313,16 @@ class BaristamaViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val result = block()
-            result.onSuccess {
-                _feedbackMessage.value = successMessage
-            }.onFailure { err ->
-                _feedbackMessage.value = err.localizedMessage ?: "Operasi gagal diproses."
+            try {
+                val result = block()
+                result.onSuccess {
+                    _feedbackMessage.value = successMessage
+                }.onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Operasi gagal diproses."
+                }
+            } finally {
+                _isBusy.value = false
             }
-            _isBusy.value = false
         }
     }
 
@@ -365,28 +374,31 @@ class BaristamaViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            repository.updateStudentProfile(
-                hostUserId = currentUserId,
-                memberId = targetMemberId,
-                birthPlace = member.birthPlace,
-                birthDate = member.birthDate,
-                parentName = member.parentName,
-                parentPhone = member.parentPhone,
-                address = member.address,
-                photoUri = member.photoUri
-            ).onSuccess {
-                updatePortalSnapshot { snap ->
-                    val updatedList = snap.members.map {
-                        if (it.id == targetMemberId) member.copy(id = targetMemberId) else it
+            try {
+                repository.updateStudentProfile(
+                    hostUserId = currentUserId,
+                    memberId = targetMemberId,
+                    birthPlace = member.birthPlace,
+                    birthDate = member.birthDate,
+                    parentName = member.parentName,
+                    parentPhone = member.parentPhone,
+                    address = member.address,
+                    photoUri = member.photoUri
+                ).onSuccess {
+                    updatePortalSnapshot { snap ->
+                        val updatedList = snap.members.map {
+                            if (it.id == targetMemberId) member.copy(id = targetMemberId) else it
+                        }
+                        snap.copy(members = updatedList)
                     }
-                    snap.copy(members = updatedList)
+                    _feedbackMessage.value = "Biodata & foto profil tersimpan permanen ke cloud!"
+                    onSuccess()
+                }.onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Gagal memperbarui profil."
                 }
-                _feedbackMessage.value = "Biodata & foto profil tersimpan permanen ke cloud!"
-                onSuccess()
-            }.onFailure { err ->
-                _feedbackMessage.value = err.localizedMessage ?: "Gagal memperbarui profil."
+            } finally {
+                _isBusy.value = false
             }
-            _isBusy.value = false
         }
     }
 
@@ -398,37 +410,40 @@ class BaristamaViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             var count = 0
-            rows.forEach { cols ->
-                if (cols.size >= 2) {
-                    val nia = cols.getOrNull(0)?.trim().orEmpty()
-                    val name = cols.getOrNull(1)?.trim().orEmpty()
-                    if (nia.length >= 2 && name.length >= 2) {
-                        val gender = cols.getOrNull(2)?.trim().let { if (it == "Putri") "Putri" else "Putra" }
-                        val className = cols.getOrNull(3)?.trim()?.ifBlank { "Kelas 5" } ?: "Kelas 5"
-                        val regu = cols.getOrNull(4)?.trim().let {
-                            if (it == "Bougenville") "Bougenville" else if (gender == "Putri") "Bougenville" else "Meong Congkok"
-                        }
-                        val roleInRegu = cols.getOrNull(5)?.trim()?.ifBlank { "Anggota" } ?: "Anggota"
-                        val status = if (className.equals("Alumni", ignoreCase = true)) "Alumni" else "Aktif"
-                        val res = repository.saveMember(
-                            ScoutMember(
-                                nia = nia,
-                                fullName = name,
-                                gender = gender,
-                                className = className,
-                                regu = regu,
-                                roleInRegu = roleInRegu,
-                                status = status,
-                                joinDate = DateUtils.todayDdMmYyyy(),
-                                qrCode = "BARISTAMA:$nia"
+            try {
+                rows.forEach { cols ->
+                    if (cols.size >= 2) {
+                        val nia = cols.getOrNull(0)?.trim().orEmpty()
+                        val name = cols.getOrNull(1)?.trim().orEmpty()
+                        if (nia.length >= 2 && name.length >= 2) {
+                            val gender = cols.getOrNull(2)?.trim().let { if (it == "Putri") "Putri" else "Putra" }
+                            val className = cols.getOrNull(3)?.trim()?.ifBlank { "Kelas 5" } ?: "Kelas 5"
+                            val regu = cols.getOrNull(4)?.trim().let {
+                                if (it == "Bougenville") "Bougenville" else if (gender == "Putri") "Bougenville" else "Meong Congkok"
+                            }
+                            val roleInRegu = cols.getOrNull(5)?.trim()?.ifBlank { "Anggota" } ?: "Anggota"
+                            val status = if (className.equals("Alumni", ignoreCase = true)) "Alumni" else "Aktif"
+                            val res = repository.saveMember(
+                                ScoutMember(
+                                    nia = nia,
+                                    fullName = name,
+                                    gender = gender,
+                                    className = className,
+                                    regu = regu,
+                                    roleInRegu = roleInRegu,
+                                    status = status,
+                                    joinDate = DateUtils.todayDdMmYyyy(),
+                                    qrCode = "BARISTAMA:$nia"
+                                )
                             )
-                        )
-                        if (res.isSuccess) count++
+                            if (res.isSuccess) count++
+                        }
                     }
                 }
+                _feedbackMessage.value = "$count anggota berhasil diimpor dari Excel/CSV"
+            } finally {
+                _isBusy.value = false
             }
-            _feedbackMessage.value = "$count anggota berhasil diimpor dari Excel/CSV"
-            _isBusy.value = false
         }
     }
 
@@ -445,14 +460,17 @@ class BaristamaViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            repository.ensureOrCreateAttendanceSession(session)
-                .onSuccess { sessionId ->
-                    onReady(session.copy(id = sessionId, userId = currentUserId))
-                }
-                .onFailure { err ->
-                    _feedbackMessage.value = err.localizedMessage ?: "Gagal menyiapkan QR absensi."
-                }
-            _isBusy.value = false
+            try {
+                repository.ensureOrCreateAttendanceSession(session)
+                    .onSuccess { sessionId ->
+                        onReady(session.copy(id = sessionId, userId = currentUserId))
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyiapkan QR absensi."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -471,26 +489,29 @@ class BaristamaViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            repository.submitStudentQrAttendance(
-                hostUserId = currentUserId,
-                memberId = targetMemberId,
-                studentName = studentName,
-                sessionId = sessionId,
-                sessionDate = sessionDate
-            ).onSuccess { isNewCheckIn ->
-                val msg = if (isNewCheckIn) {
-                    "Presensi HADIR berhasil dicatat untuk $studentName!"
-                } else {
-                    "Kamu sudah tercatat HADIR pada sesi ini."
+            try {
+                repository.submitStudentQrAttendance(
+                    hostUserId = currentUserId,
+                    memberId = targetMemberId,
+                    studentName = studentName,
+                    sessionId = sessionId,
+                    sessionDate = sessionDate
+                ).onSuccess { isNewCheckIn ->
+                    val msg = if (isNewCheckIn) {
+                        "Presensi HADIR berhasil dicatat untuk $studentName!"
+                    } else {
+                        "Kamu sudah tercatat HADIR pada sesi ini."
+                    }
+                    _feedbackMessage.value = msg
+                    onComplete(true, msg)
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Gagal mencatat presensi QR."
+                    _feedbackMessage.value = msg
+                    onComplete(false, msg)
                 }
-                _feedbackMessage.value = msg
-                onComplete(true, msg)
-            }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Gagal mencatat presensi QR."
-                _feedbackMessage.value = msg
-                onComplete(false, msg)
+            } finally {
+                _isBusy.value = false
             }
-            _isBusy.value = false
         }
     }
 
@@ -503,27 +524,33 @@ class BaristamaViewModel(
     fun saveLearningMaterialWithPdf(
         material: LearningMaterial,
         pdfBytes: ByteArray?,
-        onComplete: () -> Unit = {}
+        onComplete: (Boolean) -> Unit = {}
     ) {
         if (currentUserId.isBlank()) {
             _feedbackMessage.value = "Hanya Admin/Pembina yang dapat menyimpan materi."
+            onComplete(false)
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
-            repository.saveLearningMaterialWithPdf(material, pdfBytes)
-                .onSuccess {
-                    _feedbackMessage.value = if (pdfBytes != null) {
-                        "Materi & dokumen PDF berhasil disimpan!"
-                    } else {
-                        "Bahan ajar disimpan"
+            var succeeded = false
+            try {
+                repository.saveLearningMaterialWithPdf(material, pdfBytes)
+                    .onSuccess {
+                        succeeded = true
+                        _feedbackMessage.value = if (pdfBytes != null) {
+                            "Materi & dokumen PDF berhasil disimpan!"
+                        } else {
+                            "Bahan ajar disimpan"
+                        }
                     }
-                    onComplete()
-                }
-                .onFailure { err ->
-                    _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan materi PDF."
-                }
-            _isBusy.value = false
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan materi PDF."
+                    }
+            } finally {
+                _isBusy.value = false
+                onComplete(succeeded)
+            }
         }
     }
 
@@ -675,17 +702,35 @@ class BaristamaViewModel(
         }
         viewModelScope.launch {
             _isBusy.value = true
-            repository.saveQuizAttempt(attempt, hostUidOverride = currentUserId)
-                .onSuccess {
-                    _feedbackMessage.value = "Skor kuis tersimpan ke papan peringkat!"
-                }
-                .onFailure {
-                    val localAttempt = attempt.copy(id = "local_${System.currentTimeMillis()}")
-                    updatePortalSnapshot { it.copy(quizAttempts = it.quizAttempts + localAttempt) }
-                    _feedbackMessage.value = "Skor kuis tersimpan di perangkat."
-                }
-            _isBusy.value = false
+            try {
+                repository.saveQuizAttempt(attempt, hostUidOverride = currentUserId)
+                    .onSuccess {
+                        _feedbackMessage.value = "Skor kuis tersimpan ke papan peringkat!"
+                    }
+                    .onFailure {
+                        val localAttempt = attempt.copy(id = "local_${System.currentTimeMillis()}")
+                        updatePortalSnapshot { it.copy(quizAttempts = it.quizAttempts + localAttempt) }
+                        _feedbackMessage.value = "Skor kuis tersimpan di perangkat."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
         }
+    }
+
+    fun deleteQuizAttempt(id: String) {
+        updatePortalSnapshot { snap ->
+            snap.copy(quizAttempts = snap.quizAttempts.filterNot { it.id == id })
+        }
+        runMutation("Riwayat peringkat kuis dihapus") { repository.deleteQuizAttempt(id) }
+    }
+
+    fun deleteQuizAttempts(ids: List<String>) {
+        val idSet = ids.toSet()
+        updatePortalSnapshot { snap ->
+            snap.copy(quizAttempts = snap.quizAttempts.filterNot { it.id in idSet })
+        }
+        runMutation("Riwayat peringkat kuis dihapus") { repository.deleteQuizAttempts(ids) }
     }
 
     fun saveAgendaEvent(event: AgendaEvent) =
@@ -744,10 +789,13 @@ class BaristamaViewModel(
         if (currentUserId.isBlank()) return
         viewModelScope.launch {
             _isBusy.value = true
-            repository.restoreMembersFromBackupJson(jsonText)
-                .onSuccess { count -> _feedbackMessage.value = "Berhasil memulihkan $count data anggota dari cadangan" }
-                .onFailure { err -> _feedbackMessage.value = "Gagal memulihkan cadangan: ${err.localizedMessage}" }
-            _isBusy.value = false
+            try {
+                repository.restoreMembersFromBackupJson(jsonText)
+                    .onSuccess { count -> _feedbackMessage.value = "Berhasil memulihkan $count data anggota dari cadangan" }
+                    .onFailure { err -> _feedbackMessage.value = "Gagal memulihkan cadangan: ${err.localizedMessage}" }
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 

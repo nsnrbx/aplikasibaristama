@@ -69,6 +69,7 @@ import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.InventoryItem
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
@@ -126,6 +127,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
     var showFormDialog by remember { mutableStateOf(false) }
     var showEditTabsDialog by remember { mutableStateOf(false) }
     var txTargetItem by remember { mutableStateOf<InventoryItem?>(null) }
+    var pendingDeleteItem by remember { mutableStateOf<InventoryItem?>(null) }
 
     LaunchedEffect(inventoryCategories) {
         if (selectedCategory != "Semua" && selectedCategory !in inventoryCategories) {
@@ -394,7 +396,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                             }) {
                                                 Icon(Icons.Rounded.Edit, contentDescription = "Edit Barang")
                                             }
-                                            IconButton(onClick = { viewModel.deleteInventoryItem(item.id) }) {
+                                            IconButton(onClick = { pendingDeleteItem = item }) {
                                                 Icon(Icons.Rounded.Delete, contentDescription = "Hapus Barang", tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
@@ -501,6 +503,18 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
             onSubmit = { txType, qty, note, date ->
                 viewModel.recordInventoryTransaction(item, txType, qty, note, date)
                 txTargetItem = null
+            }
+        )
+    }
+
+    pendingDeleteItem?.let { item ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Barang inventaris \"${item.name}\" akan dihapus permanen.",
+            onDismiss = { pendingDeleteItem = null },
+            onConfirm = {
+                viewModel.deleteInventoryItem(item.id)
+                pendingDeleteItem = null
             }
         )
     }

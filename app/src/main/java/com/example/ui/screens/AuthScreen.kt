@@ -98,6 +98,7 @@ import com.example.data.firebase.onGoogleSignInClicked
 import com.example.data.local.LocalPortalCache
 import com.example.data.model.BaristamaAppConfig
 import com.example.ui.components.BaristamaEmblem
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.ScoutGold
@@ -143,6 +144,7 @@ fun AuthScreen(
     var rememberLogin by remember { mutableStateOf(initialSavedLogin.rememberLogin) }
     var showPin by remember { mutableStateOf(false) }
     var cachedAccountCount by remember { mutableIntStateOf(portalCache.load().staffAccounts.count { it.active }) }
+    var showConfirmClearSavedLogin by remember { mutableStateOf(false) }
 
     BackHandler(enabled = isAdminPortal) {
         isAdminPortal = false
@@ -499,11 +501,7 @@ fun AuthScreen(
                                     }
                                     if (username.isNotBlank() || pinCode.isNotBlank()) {
                                         TextButton(
-                                            onClick = {
-                                                username = ""
-                                                pinCode = ""
-                                                portalCache.clearSavedLogin()
-                                            },
+                                            onClick = { showConfirmClearSavedLogin = true },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text("Hapus", style = MaterialTheme.typography.labelMedium)
@@ -788,5 +786,19 @@ fun AuthScreen(
             }
         }
         }
+    }
+
+    if (showConfirmClearSavedLogin) {
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Username dan PIN yang tersimpan di perangkat ini akan dihapus.",
+            onDismiss = { showConfirmClearSavedLogin = false },
+            onConfirm = {
+                username = ""
+                pinCode = ""
+                portalCache.clearSavedLogin()
+                showConfirmClearSavedLogin = false
+            }
+        )
     }
 }

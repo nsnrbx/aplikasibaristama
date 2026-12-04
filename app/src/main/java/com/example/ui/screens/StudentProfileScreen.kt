@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.QrCode2
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.RoleBadgePill
@@ -100,6 +102,7 @@ fun StudentProfileScreen(
     var address by remember(myMember?.id) { mutableStateOf(myMember?.address.orEmpty()) }
 
     var pendingCropModel by remember { mutableStateOf<String?>(null) }
+    var confirmDeletePhoto by remember { mutableStateOf(false) }
 
     LaunchedEffect(myMember) {
         if (myMember != null) {
@@ -238,6 +241,12 @@ fun StudentProfileScreen(
                                     Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Resize")
+                                }
+                                OutlinedButton(
+                                    onClick = { confirmDeletePhoto = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Hapus Foto Profil", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -402,6 +411,7 @@ fun StudentProfileScreen(
         PhotoCropResizeDialog(
             sourceModel = srcModel,
             title = "Edit & Resize Foto Profil",
+            maxBase64Chars = 220_000,
             onDismiss = { pendingCropModel = null },
             onApply = { encodedDataUri ->
                 photoUri = encodedDataUri
@@ -422,6 +432,30 @@ fun StudentProfileScreen(
                             )
                         )
                     }
+                }
+            }
+        )
+    }
+
+    if (confirmDeletePhoto) {
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Foto profil Anda akan dihapus.",
+            onDismiss = { confirmDeletePhoto = false },
+            onConfirm = {
+                photoUri = ""
+                confirmDeletePhoto = false
+                if (myMember != null && networkStatus.quality != NetworkQuality.OFFLINE) {
+                    viewModel.saveStudentOwnProfile(
+                        myMember.copy(
+                            birthPlace = birthPlace.trim(),
+                            birthDate = if (birthDate.isNotBlank()) DateUtils.formatDdMmYyyy(birthDate) else "",
+                            parentName = parentName.trim(),
+                            parentPhone = parentPhone.trim(),
+                            address = address.trim(),
+                            photoUri = ""
+                        )
+                    )
                 }
             }
         )

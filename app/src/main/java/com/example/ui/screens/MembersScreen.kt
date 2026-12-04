@@ -91,6 +91,7 @@ import com.example.data.model.ScoutMember
 import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaEmblem
 import com.example.ui.components.BaristamaScrollableTabs
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
@@ -138,6 +139,8 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
     var showAccountDialog by remember { mutableStateOf(false) }
     var photoEditTargetMember by remember { mutableStateOf<ScoutMember?>(null) }
     var quickPhotoSourceModel by remember { mutableStateOf<Any?>(null) }
+    var pendingDeleteMember by remember { mutableStateOf<ScoutMember?>(null) }
+    var pendingDeleteStaff by remember { mutableStateOf<StaffAccount?>(null) }
 
     val quickPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -393,7 +396,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                             member.copy(className = "Alumni", status = "Alumni")
                                         )
                                     },
-                                    onDelete = { viewModel.deleteMember(member.id) }
+                                    onDelete = { pendingDeleteMember = member }
                                 )
                             }
                         }
@@ -465,7 +468,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                         showFormDialog = true
                                     },
                                     onGraduateToAlumni = null,
-                                    onDelete = { viewModel.deleteMember(member.id) }
+                                    onDelete = { pendingDeleteMember = member }
                                 )
                             }
                         }
@@ -592,7 +595,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                     Text("Edit Akun", style = MaterialTheme.typography.labelMedium)
                                                 }
                                                 TextButton(
-                                                    onClick = { viewModel.deleteStaffAccount(acc.id) },
+                                                    onClick = { pendingDeleteStaff = acc },
                                                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                                     modifier = Modifier.heightIn(min = 40.dp)
                                                 ) {
@@ -827,7 +830,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
         PhotoCropResizeDialog(
             sourceModel = cropSource,
             title = "Edit & Resize Foto Anggota",
-            maxBase64Chars = 150_000,
+            maxBase64Chars = 220_000,
             onDismiss = {
                 quickPhotoSourceModel = null
                 photoEditTargetMember = null
@@ -836,6 +839,30 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                 viewModel.saveMember(cropTarget.copy(photoUri = savedUri))
                 quickPhotoSourceModel = null
                 photoEditTargetMember = null
+            }
+        )
+    }
+
+    pendingDeleteMember?.let { member ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Data anggota \"${member.fullName}\" (NIA ${member.nia}) akan dihapus permanen.",
+            onDismiss = { pendingDeleteMember = null },
+            onConfirm = {
+                viewModel.deleteMember(member.id)
+                pendingDeleteMember = null
+            }
+        )
+    }
+
+    pendingDeleteStaff?.let { acc ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Akun login \"${acc.fullName}\" (@${acc.username}) akan dihapus permanen.",
+            onDismiss = { pendingDeleteStaff = null },
+            onConfirm = {
+                viewModel.deleteStaffAccount(acc.id)
+                pendingDeleteStaff = null
             }
         )
     }
@@ -1266,6 +1293,7 @@ private fun MemberFormDialog(
     }
     var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
     var pendingCropSourceModel by remember { mutableStateOf<Any?>(null) }
+    var confirmRemovePhoto by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1351,7 +1379,7 @@ private fun MemberFormDialog(
                                         Text("Resize", style = MaterialTheme.typography.labelSmall)
                                     }
                                     OutlinedButton(
-                                        onClick = { photoUri = "" },
+                                        onClick = { confirmRemovePhoto = true },
                                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                                     ) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "Hapus Foto", modifier = Modifier.size(16.dp))
@@ -1442,11 +1470,23 @@ private fun MemberFormDialog(
         PhotoCropResizeDialog(
             sourceModel = cropModel,
             title = "Edit & Resize Foto Anggota",
-            maxBase64Chars = 150_000,
+            maxBase64Chars = 220_000,
             onDismiss = { pendingCropSourceModel = null },
             onApply = { savedUri ->
                 photoUri = savedUri
                 pendingCropSourceModel = null
+            }
+        )
+    }
+
+    if (confirmRemovePhoto) {
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Foto profil anggota yang sedang dilampirkan akan dihapus.",
+            onDismiss = { confirmRemovePhoto = false },
+            onConfirm = {
+                photoUri = ""
+                confirmRemovePhoto = false
             }
         )
     }

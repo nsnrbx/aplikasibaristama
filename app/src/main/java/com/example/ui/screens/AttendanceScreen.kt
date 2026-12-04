@@ -73,6 +73,7 @@ import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
 import com.example.ui.components.AttendanceStatusPill
 import com.example.ui.components.BaristamaSegmentedTabs
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
 import com.example.ui.theme.LocalBaristamaConfig
@@ -130,15 +131,16 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
     var reguFilter by remember { mutableStateOf("Semua") }
     var classFilter by remember { mutableStateOf("Semua") }
     var qrSessionForDialog by remember { mutableStateOf<AttendanceSession?>(null) }
+    var pendingDeleteSession by remember { mutableStateOf<AttendanceSession?>(null) }
 
     val draftStatuses = remember { mutableStateMapOf<String, AttendanceStatus>() }
     val draftNotes = remember { mutableStateMapOf<String, String>() }
 
-    // Default seluruh anggota dimulai dari status ALPA agar lebih mudah diidentifikasi
+    // Default seluruh anggota dimulai dari status HADIR
     LaunchedEffect(members) {
         members.forEach { m ->
             if (!draftStatuses.containsKey(m.id)) {
-                draftStatuses[m.id] = AttendanceStatus.ALPA
+                draftStatuses[m.id] = AttendanceStatus.HADIR
             }
         }
     }
@@ -197,7 +199,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             val formattedDate = DateUtils.formatDdMmYyyy(date)
             val headers = listOf("Tanggal", "NIA", "Nama", "Regu", "Kelas", "Status", "Catatan")
             val rows = filteredMembers.map { m ->
-                val st = draftStatuses[m.id] ?: AttendanceStatus.ALPA
+                val st = draftStatuses[m.id] ?: AttendanceStatus.HADIR
                 val note = draftNotes[m.id].orEmpty()
                 listOf(formattedDate, m.nia, m.fullName, m.regu, m.className, st.label, note)
             }
@@ -214,7 +216,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             val formattedDate = DateUtils.formatDdMmYyyy(date)
             val headers = listOf("NIA", "Nama", "Regu", "Status", "Catatan")
             val rows = filteredMembers.map { m ->
-                val st = draftStatuses[m.id] ?: AttendanceStatus.ALPA
+                val st = draftStatuses[m.id] ?: AttendanceStatus.HADIR
                 listOf(m.nia, m.fullName, m.regu, st.label, draftNotes[m.id].orEmpty())
             }
             ExportUtils.writePdfReport(
@@ -274,8 +276,8 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         )
 
         if (selectedTab == 0) {
-            val hadirCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.ALPA) == AttendanceStatus.HADIR }
-            val alpaCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.ALPA) == AttendanceStatus.ALPA }
+            val hadirCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.HADIR }
+            val alpaCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.ALPA }
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -373,10 +375,10 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     onClick = {
                                         editingSessionId = ""
                                         filteredMembers.forEach { m ->
-                                            draftStatuses[m.id] = AttendanceStatus.ALPA
+                                            draftStatuses[m.id] = AttendanceStatus.HADIR
                                             draftNotes[m.id] = ""
                                         }
-                                        viewModel.showMessage("Form absensi direset ke Alpa")
+                                        viewModel.showMessage("Form absensi direset ke Hadir")
                                     }
                                 ) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -407,7 +409,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                                 sessionId = effectiveSessionId,
                                                 memberId = m.id,
                                                 date = formattedDate,
-                                                status = (draftStatuses[m.id] ?: AttendanceStatus.ALPA).name,
+                                                status = (draftStatuses[m.id] ?: AttendanceStatus.HADIR).name,
                                                 note = draftNotes[m.id].orEmpty()
                                             )
                                         }
@@ -475,7 +477,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Mode Default: ALPA • Sinkron real-time",
+                                        text = "Mode Default: HADIR • Sinkron real-time",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -616,7 +618,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                     }
                 } else {
                     items(filteredMembers, key = { it.id }) { member ->
-                        val status = draftStatuses[member.id] ?: AttendanceStatus.ALPA
+                        val status = draftStatuses[member.id] ?: AttendanceStatus.HADIR
                         val note = draftNotes[member.id].orEmpty()
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -722,7 +724,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         topic = session.topic
                                         reguFilter = session.reguFilter
                                         classFilter = session.classFilter
-                                        members.forEach { m -> draftStatuses[m.id] = AttendanceStatus.ALPA }
+                                        members.forEach { m -> draftStatuses[m.id] = AttendanceStatus.HADIR }
                                         sesRecs.forEach { rec ->
                                             draftStatuses[rec.memberId] = rec.attendanceStatus
                                             draftNotes[rec.memberId] = rec.note
@@ -731,7 +733,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     }) {
                                         Icon(Icons.Rounded.Edit, contentDescription = "Edit Riwayat")
                                     }
-                                    IconButton(onClick = { viewModel.deleteAttendanceSession(session.id) }) {
+                                    IconButton(onClick = { pendingDeleteSession = session }) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "Hapus Riwayat", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
@@ -785,6 +787,17 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                 exportQrPosterPdfLauncher.launch("QR_Presensi_${DateUtils.formatDdMmYyyy(ses.date)}.pdf")
             },
             onDismiss = { qrSessionForDialog = null }
+        )
+    }
+
+    pendingDeleteSession?.let { ses ->
+        DeleteConfirmDialog(
+            message = "Hapus riwayat absensi \"${ses.topic}\" (${DateUtils.formatDdMmYyyy(ses.date)})?",
+            onDismiss = { pendingDeleteSession = null },
+            onConfirm = {
+                viewModel.deleteAttendanceSession(ses.id)
+                pendingDeleteSession = null
+            }
         )
     }
 }

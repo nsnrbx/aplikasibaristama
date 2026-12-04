@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -75,15 +76,15 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private val SQUARE_RESIZE_PRESETS = listOf(
-    256 to "256 px",
     384 to "384 px",
-    512 to "512 px"
+    512 to "512 px HD",
+    768 to "768 px FHD"
 )
 
 private val WIDE_16_9_RESIZE_PRESETS = listOf(
-    640 to "640×360",
-    800 to "800×450",
-    960 to "960×540"
+    960 to "960×540",
+    1280 to "1280×720 HD",
+    1600 to "1600×900 FHD"
 )
 
 @Composable
@@ -129,12 +130,12 @@ fun PhotoCropResizeDialog(
     var offsetY by remember { mutableFloatStateOf(0f) }
     var previewWidthPx by remember { mutableIntStateOf(0) }
     var previewHeightPx by remember { mutableIntStateOf(0) }
-    var targetWidthPx by remember(isWideBanner) { mutableIntStateOf(if (isWideBanner) 800 else 384) }
+    var targetWidthPx by remember(isWideBanner) { mutableIntStateOf(if (isWideBanner) 1280 else 512) }
 
     LaunchedEffect(sourceModel) {
         loadError = null
         baseBitmap = withContext(Dispatchers.IO) {
-            decodeSampledOrientedBitmap(context, sourceModel, maxDim = 1600)
+            decodeSampledOrientedBitmap(context, sourceModel, maxDim = 2400)
         }
         if (baseBitmap == null) {
             loadError = "Gagal memuat gambar dari perangkat."
@@ -512,14 +513,21 @@ private fun renderCroppedBitmapToBase64Uri(
                 postScale(totalScale * ratio, totalScale * ratio)
                 postTranslate((outW / 2f) + offsetX * ratio, (outH / 2f) + offsetY * ratio)
             }
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
             canvas.drawBitmap(bitmap, matrix, paint)
 
-            for (quality in listOf(84, 72, 60, 48, 36)) {
+            val compressFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+
+            for (quality in listOf(92, 86, 80, 72, 64)) {
                 val baos = ByteArrayOutputStream()
-                outBitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                outBitmap.compress(compressFormat, quality, baos)
                 val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                val candidate = "data:image/jpeg;base64,$b64"
+                val candidate = "data:image/webp;base64,$b64"
                 if (candidate.length <= maxBase64Chars) {
                     encodedUri = candidate
                     break
@@ -527,7 +535,7 @@ private fun renderCroppedBitmapToBase64Uri(
             }
             outBitmap.recycle()
             if (encodedUri == null) {
-                currentWidth = (currentWidth * 0.72f).roundToInt()
+                currentWidth = (currentWidth * 0.85f).roundToInt()
             }
         }
         encodedUri

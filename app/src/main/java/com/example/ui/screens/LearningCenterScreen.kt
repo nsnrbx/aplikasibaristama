@@ -68,6 +68,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -112,6 +113,7 @@ import com.example.data.model.AppRole
 import com.example.data.model.BaristamaAppConfig
 import com.example.data.model.LearningMaterial
 import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ScoutSymbolIllustration
@@ -125,6 +127,8 @@ import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -138,7 +142,6 @@ fun LearningCenterScreen(
     val primaryColor = MaterialTheme.colorScheme.primary
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val materialsState by viewModel.materialsState.collectAsStateWithLifecycle()
-    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val materials = (materialsState as? UiState.Success)?.data.orEmpty()
 
     val learningCategories = appConfig.resolvedLearningCategories
@@ -148,6 +151,7 @@ fun LearningCenterScreen(
     var editingMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
     var showEditTabsDialog by remember { mutableStateOf(false) }
+    var pendingDeleteMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
@@ -343,7 +347,7 @@ fun LearningCenterScreen(
                                     }) {
                                         Icon(Icons.Rounded.Edit, contentDescription = "Edit Materi")
                                     }
-                                    IconButton(onClick = { viewModel.deleteLearningMaterial(mat.id) }) {
+                                    IconButton(onClick = { pendingDeleteMaterial = mat }) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "Hapus Materi", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
@@ -449,6 +453,8 @@ fun LearningCenterScreen(
         var pdfPageCount by remember { mutableLongStateOf(editingMaterial?.pdfPageCount ?: 0L) }
         var selectedPdfBytes by remember { mutableStateOf<ByteArray?>(null) }
         var isReadingPdf by remember { mutableStateOf(false) }
+        var isUploadingPdf by remember { mutableStateOf(false) }
+        var confirmRemovePdf by remember { mutableStateOf(false) }
 
         val pdfPickerLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenDocument()
@@ -456,41 +462,65 @@ fun LearningCenterScreen(
             uri?.let { pickedUri ->
                 isReadingPdf = true
                 scope.launch {
-                    val parsed = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val displayName = resolveDocumentName(context, pickedUri).ifBlank { "Materi_Pramuka.pdf" }
-                            val bytes = context.contentResolver.openInputStream(pickedUri)?.use { it.readBytes() }
-                                ?: error("Gagal membaca berkas PDF")
-                            require(bytes.size <= 8 * 1024 * 1024) { "Ukuran PDF maksimal 8 MB." }
-                            val tempFile = File(context.cacheDir, "inspect_${System.currentTimeMillis()}.pdf")
-                            val pages = try {
-                                tempFile.writeBytes(bytes)
-                                ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                                    PdfRenderer(pfd).use { renderer -> renderer.pageCount.toLong() }
-                                }
-                            } finally {
-                                tempFile.delete()
+                    try {
+                        val parsed = withContext(Dispatchers.IO) {
+                            try {
+                                val displayName = resolveDocumentName(context, pickedUri).ifBlank { "Materi_Pramuka.pdf" }
+                                val bytes = context.contentResolver.openInputStream(pickedUri)?.use { input ->
+                                    val buffer = ByteArray(32 * 1024)
+                                    val out = ByteArrayOutputStream()
+                                    var total = 0
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read <= 0) break
+                                        total += read
+                                        require(total <= 8 * 1024 * 1024) { "Ukuran PDF maksimal 8 MB." }
+                                        out.write(buffer, 0, read)
+                                    }
+                                    out.toByteArray()
+                                } ?: error("Gagal membaca berkas PDF")
+                                require(bytes.isNotEmpty()) { "Berkas PDF kosong." }
+                                val hasPdfSignature = bytes.size >= 4 &&
+                                    bytes[0] == '%'.code.toByte() &&
+                                    bytes[1] == 'P'.code.toByte() &&
+                                    bytes[2] == 'D'.code.toByte() &&
+                                    bytes[3] == 'F'.code.toByte()
+                                require(hasPdfSignature) { "Berkas yang dipilih bukan dokumen PDF yang valid." }
+
+                                val tempFile = File(context.cacheDir, "inspect_${System.currentTimeMillis()}.pdf")
+                                val pages = withTimeoutOrNull(6_000L) {
+                                    runCatching {
+                                        tempFile.writeBytes(bytes)
+                                        ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                                            PdfRenderer(pfd).use { renderer -> renderer.pageCount.toLong() }
+                                        }
+                                    }.getOrNull()
+                                } ?: 0L
+                                runCatching { tempFile.delete() }
+                                Result.success(Triple(displayName, pages, bytes))
+                            } catch (t: Throwable) {
+                                Result.failure(Exception(t.localizedMessage ?: "Berkas PDF tidak dapat diproses."))
                             }
-                            Triple(displayName, pages, bytes)
                         }
-                    }
-                    isReadingPdf = false
-                    parsed.onSuccess { (name, pages, bytes) ->
-                        pdfFileName = name
-                        pdfPageCount = pages
-                        selectedPdfBytes = bytes
-                        if (title.isBlank()) {
-                            title = name.removeSuffix(".pdf").removeSuffix(".PDF").replace('_', ' ')
+                        parsed.onSuccess { (name, pages, bytes) ->
+                            pdfFileName = name
+                            pdfPageCount = pages
+                            selectedPdfBytes = bytes
+                            if (title.isBlank()) {
+                                title = name.removeSuffix(".pdf").removeSuffix(".PDF").replace('_', ' ')
+                            }
+                        }.onFailure { err ->
+                            viewModel.showMessage(err.localizedMessage ?: "Berkas bukan PDF yang valid.")
                         }
-                    }.onFailure { err ->
-                        viewModel.showMessage(err.localizedMessage ?: "Berkas bukan PDF yang valid.")
+                    } finally {
+                        isReadingPdf = false
                     }
                 }
             }
         }
 
         AlertDialog(
-            onDismissRequest = { if (!isBusy) showFormDialog = false },
+            onDismissRequest = { if (!isUploadingPdf && !isReadingPdf) showFormDialog = false },
             title = { Text(if (editingMaterial == null) "Tambah Bahan Ajar & PDF" else "Edit Bahan Ajar") },
             text = {
                 Column(
@@ -516,7 +546,7 @@ fun LearningCenterScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 FilledTonalButton(
                                     onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
-                                    enabled = !isReadingPdf,
+                                    enabled = !isReadingPdf && !isUploadingPdf,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("pick_learning_pdf_button")
@@ -525,19 +555,24 @@ fun LearningCenterScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (pdfFileName.isBlank()) "Pilih File PDF" else "Ganti PDF")
                                 }
-                                if (pdfFileName.isNotBlank()) {
-                                    TextButton(onClick = {
-                                        pdfFileName = ""
-                                        pdfPageCount = 0L
-                                        selectedPdfBytes = null
-                                    }) {
+                                if (pdfFileName.isNotBlank() && !isUploadingPdf) {
+                                    TextButton(onClick = { confirmRemovePdf = true }) {
                                         Text("Hapus")
                                     }
                                 }
                             }
-                            if (pdfFileName.isNotBlank()) {
+                            if (isReadingPdf) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                 Text(
-                                    text = "Terlampir: $pdfFileName ($pdfPageCount halaman)",
+                                    text = "Memproses berkas PDF...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = primaryColor
+                                )
+                            }
+                            if (pdfFileName.isNotBlank()) {
+                                val pageInfo = if (pdfPageCount > 0) " ($pdfPageCount halaman)" else ""
+                                Text(
+                                    text = "Terlampir: $pdfFileName$pageInfo",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = primaryColor,
                                     fontWeight = FontWeight.SemiBold
@@ -575,24 +610,55 @@ fun LearningCenterScreen(
                             pdfChunkCount = if (pdfFileName.isBlank()) 0L else editingMaterial?.pdfChunkCount ?: 0L,
                             createdBy = viewModel.activePortalName.value
                         )
-                        viewModel.saveLearningMaterialWithPdf(base, selectedPdfBytes) {
-                            showFormDialog = false
+                        isUploadingPdf = true
+                        viewModel.saveLearningMaterialWithPdf(base, selectedPdfBytes) { ok ->
+                            isUploadingPdf = false
+                            if (ok) showFormDialog = false
                         }
                     },
-                    enabled = !isReadingPdf && !isBusy && title.trim().length >= 2 && (content.trim().length >= 2 || hasPdfAttached),
+                    enabled = !isReadingPdf && !isUploadingPdf && title.trim().length >= 2 && (content.trim().length >= 2 || hasPdfAttached),
                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
                 ) {
-                    if (isBusy) {
+                    if (isUploadingPdf) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Mengunggah...")
+                        Text("Menyimpan...")
                     } else {
                         Text("Simpan")
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showFormDialog = false }, enabled = !isBusy) { Text("Batal") }
+                TextButton(
+                    onClick = {
+                        isUploadingPdf = false
+                        showFormDialog = false
+                    }
+                ) { Text("Batal") }
+            }
+        )
+
+        if (confirmRemovePdf) {
+            DeleteConfirmDialog(
+                message = "Hapus lampiran PDF \"$pdfFileName\" dari materi ini?",
+                onDismiss = { confirmRemovePdf = false },
+                onConfirm = {
+                    pdfFileName = ""
+                    pdfPageCount = 0L
+                    selectedPdfBytes = null
+                    confirmRemovePdf = false
+                }
+            )
+        }
+    }
+
+    pendingDeleteMaterial?.let { target ->
+        DeleteConfirmDialog(
+            message = "Hapus materi \"${target.title}\" secara permanen?",
+            onDismiss = { pendingDeleteMaterial = null },
+            onConfirm = {
+                viewModel.deleteLearningMaterial(target.id)
+                pendingDeleteMaterial = null
             }
         )
     }

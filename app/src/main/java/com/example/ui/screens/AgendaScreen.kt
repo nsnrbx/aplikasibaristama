@@ -71,6 +71,7 @@ import com.example.data.model.AppRole
 import com.example.data.model.BaristamaAppConfig
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
@@ -108,6 +109,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
     var editingEvent by remember { mutableStateOf<AgendaEvent?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
     var showEditTabsDialog by remember { mutableStateOf(false) }
+    var pendingDeleteEvent by remember { mutableStateOf<AgendaEvent?>(null) }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
@@ -381,7 +383,7 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                                         }) {
                                             Icon(Icons.Rounded.Edit, contentDescription = "Edit Agenda")
                                         }
-                                        IconButton(onClick = { viewModel.deleteAgendaEvent(ev.id) }) {
+                                        IconButton(onClick = { pendingDeleteEvent = ev }) {
                                             Icon(Icons.Rounded.Delete, contentDescription = "Hapus Agenda", tint = MaterialTheme.colorScheme.error)
                                         }
                                     }
@@ -484,6 +486,18 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                 renames[categoryFilter]?.let { categoryFilter = it }
                 viewModel.updateCategoryTabs("AGENDA", newCats, renames)
                 showEditTabsDialog = false
+            }
+        )
+    }
+
+    pendingDeleteEvent?.let { ev ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Agenda kegiatan \"${ev.title}\" akan dihapus permanen.",
+            onDismiss = { pendingDeleteEvent = null },
+            onConfirm = {
+                viewModel.deleteAgendaEvent(ev.id)
+                pendingDeleteEvent = null
             }
         )
     }

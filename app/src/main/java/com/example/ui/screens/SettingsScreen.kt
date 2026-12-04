@@ -89,6 +89,7 @@ import com.example.data.model.ScoutMember
 import com.example.data.model.StaffAccount
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.BaristamaWordmark
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
@@ -142,6 +143,7 @@ fun SettingsScreen(
     var showAccountDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showResetConfigConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteStaffAccount by remember { mutableStateOf<StaffAccount?>(null) }
 
     val primaryColor = MaterialTheme.colorScheme.primary
 
@@ -482,7 +484,7 @@ fun SettingsScreen(
                                         }) {
                                             Icon(Icons.Rounded.Edit, contentDescription = "Edit Akun")
                                         }
-                                        IconButton(onClick = { viewModel.deleteStaffAccount(acc.id) }) {
+                                        IconButton(onClick = { pendingDeleteStaffAccount = acc }) {
                                             Icon(Icons.Rounded.Delete, contentDescription = "Hapus Akun", tint = MaterialTheme.colorScheme.error)
                                         }
                                     }
@@ -663,6 +665,18 @@ fun SettingsScreen(
             }
         )
     }
+
+    pendingDeleteStaffAccount?.let { acc ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Akun login \"${acc.fullName}\" (@${acc.username}) akan dihapus permanen.",
+            onDismiss = { pendingDeleteStaffAccount = null },
+            onConfirm = {
+                viewModel.deleteStaffAccount(acc.id)
+                pendingDeleteStaffAccount = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -751,6 +765,7 @@ private fun AppCustomizerPanel(
 
     var activeImageSlotKey by remember { mutableStateOf<String?>(null) }
     var pendingSlotCrop by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingResetImageSlot by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
     val menuImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val slot = activeImageSlotKey
@@ -770,10 +785,25 @@ private fun AppCustomizerPanel(
             else -> "Edit Gambar Default Galeri"
         }
         val isLogo = slot == "LOGO"
+        val slotLengths = mapOf(
+            "LOGO" to customLogoUri.length,
+            "HERO" to customHeroBannerUri.length,
+            "LEARNING" to customLearningImageUri.length,
+            "QUIZ" to customQuizImageUri.length,
+            "AGENDA" to customAgendaImageUri.length,
+            "ACHIEVEMENTS" to customAchievementsImageUri.length,
+            "GALLERY" to customGalleryFallbackUri.length
+        )
+        val otherSlotsTotalLen = slotLengths.filterKeys { it != slot }.values.sum()
+        val dynamicMaxChars = if (isLogo) {
+            (940_000 - otherSlotsTotalLen).coerceIn(100_000, 220_000)
+        } else {
+            (940_000 - otherSlotsTotalLen).coerceIn(135_000, 320_000)
+        }
         PhotoCropResizeDialog(
             sourceModel = srcModel,
             title = slotTitle,
-            maxBase64Chars = if (isLogo) 100_000 else 180_000,
+            maxBase64Chars = dynamicMaxChars,
             aspectRatio = if (isLogo) 1f else 16f / 9f,
             onDismiss = { pendingSlotCrop = null },
             onApply = { savedUri ->
@@ -787,6 +817,19 @@ private fun AppCustomizerPanel(
                     "GALLERY" -> customGalleryFallbackUri = savedUri
                 }
                 pendingSlotCrop = null
+            }
+        )
+    }
+
+    pendingResetImageSlot?.let { (label, resetAction) ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Gambar kustom untuk \"$label\" akan dihapus dan dikembalikan ke ilustrasi bawaan.",
+            confirmLabel = "Hapus",
+            onDismiss = { pendingResetImageSlot = null },
+            onConfirm = {
+                resetAction()
+                pendingResetImageSlot = null
             }
         )
     }
@@ -951,7 +994,7 @@ private fun AppCustomizerPanel(
                             }
                             if (uriValue.isNotBlank()) {
                                 TextButton(
-                                    onClick = onReset,
+                                    onClick = { pendingResetImageSlot = slotLabel to onReset },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
                                     Text("Reset", style = MaterialTheme.typography.labelSmall)

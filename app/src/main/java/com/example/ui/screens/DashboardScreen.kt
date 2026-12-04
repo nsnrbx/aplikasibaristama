@@ -77,6 +77,7 @@ import com.example.ui.components.AttendanceTrendLineChart
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.BaristamaWordmark
 import com.example.ui.components.ChartSeriesItem
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.DonutBreakdownChart
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.HorizontalBarChart
@@ -126,6 +127,7 @@ fun DashboardScreen(
 
     var periodTabIndex by remember { mutableIntStateOf(0) } // 0: Semua, 1: Semester, 2: Bulan Ini
     var showAnnouncementDialog by remember { mutableStateOf(false) }
+    var pendingDeleteAnnouncement by remember { mutableStateOf<Announcement?>(null) }
 
     val isStudent = activeRole == AppRole.ANGGOTA
     val activeMembers = remember(members) { members.filter { !it.isAlumni } }
@@ -705,7 +707,7 @@ fun DashboardScreen(
                                         Text("${ann.author} • ${DateUtils.formatDdMmYyyy(ann.date)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     if (!isStudent) {
-                                        IconButton(onClick = { viewModel.deleteAnnouncement(ann.id) }) {
+                                        IconButton(onClick = { pendingDeleteAnnouncement = ann }) {
                                             Icon(Icons.Rounded.Delete, contentDescription = "Hapus pengumuman", modifier = Modifier.size(18.dp))
                                         }
                                     }
@@ -768,6 +770,18 @@ fun DashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAnnouncementDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    pendingDeleteAnnouncement?.let { ann ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Pengumuman \"${ann.title}\" akan dihapus permanen.",
+            onDismiss = { pendingDeleteAnnouncement = null },
+            onConfirm = {
+                viewModel.deleteAnnouncement(ann.id)
+                pendingDeleteAnnouncement = null
             }
         )
     }

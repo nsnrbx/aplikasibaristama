@@ -67,6 +67,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.Achievement
 import com.example.data.model.AppRole
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.SectionHeader
@@ -91,6 +92,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
 
     var editingItem by remember { mutableStateOf<Achievement?>(null) }
     var showDialog by remember { mutableStateOf(false) }
+    var pendingDeleteItem by remember { mutableStateOf<Achievement?>(null) }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val totalTrophies = remember(list) { list.sumOf { it.trophyCount.coerceAtLeast(1L) } }
@@ -256,7 +258,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                                         editingItem = item
                                         showDialog = true
                                     }) { Icon(Icons.Rounded.Edit, contentDescription = "Edit Prestasi") }
-                                    IconButton(onClick = { viewModel.deleteAchievement(item.id) }) {
+                                    IconButton(onClick = { pendingDeleteItem = item }) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "Hapus Prestasi", tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
@@ -285,6 +287,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
         var cert by remember { mutableStateOf(editingItem?.certificateNote ?: "") }
         var photoUri by remember { mutableStateOf(editingItem?.photoUri ?: "") }
         var pendingCropModel by remember { mutableStateOf<Any?>(null) }
+        var confirmRemovePhoto by remember { mutableStateOf(false) }
 
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             uri?.let { pendingCropModel = it }
@@ -324,6 +327,11 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                                 onClick = { pendingCropModel = decodePhotoModel(photoUri) ?: photoUri }
                             ) {
                                 Icon(Icons.Rounded.Crop, contentDescription = "Resize Foto", modifier = Modifier.size(16.dp))
+                            }
+                            OutlinedButton(
+                                onClick = { confirmRemovePhoto = true }
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = "Hapus Foto", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -386,7 +394,8 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
             PhotoCropResizeDialog(
                 sourceModel = srcModel,
                 title = "Edit Foto Dokumentasi Prestasi",
-                maxBase64Chars = 150_000,
+                maxBase64Chars = 300_000,
+                aspectRatio = 16f / 9f,
                 onDismiss = { pendingCropModel = null },
                 onApply = { encoded ->
                     photoUri = encoded
@@ -394,6 +403,30 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                 }
             )
         }
+
+        if (confirmRemovePhoto) {
+            DeleteConfirmDialog(
+                title = "Hapus data ini?",
+                message = "Foto dokumentasi prestasi yang terlampir akan dihapus dari formulir ini.",
+                onDismiss = { confirmRemovePhoto = false },
+                onConfirm = {
+                    photoUri = ""
+                    confirmRemovePhoto = false
+                }
+            )
+        }
+    }
+
+    pendingDeleteItem?.let { item ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Prestasi \"${item.title}\" beserta datanya akan dihapus permanen.",
+            onDismiss = { pendingDeleteItem = null },
+            onConfirm = {
+                viewModel.deleteAchievement(item.id)
+                pendingDeleteItem = null
+            }
+        )
     }
 }
 

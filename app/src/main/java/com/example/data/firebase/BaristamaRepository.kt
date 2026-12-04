@@ -41,8 +41,10 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -309,7 +311,6 @@ class BaristamaRepository(
             val workspace = snap.toObject(UserWorkspace::class.java)
             if (workspace != null && workspace.workspaceInitialized) {
                 purgeLegacyDemoRecordsIfPresent(uid)
-                syncAllMemberLoginsForUser(uid)
                 return Result.success(Unit)
             }
             seedAllDemoData(uid, displayName, email)
@@ -905,7 +906,7 @@ class BaristamaRepository(
                         cachePdfLocally(mat, pdfBytes)
                         mat to emptyList<String>()
                     } else {
-                        val chunkSize = 420_000
+                        val chunkSize = 480_000
                         val chunks = b64.chunked(chunkSize)
                         require(chunks.size <= 30) { "Ukuran PDF terlalu besar (maksimal sekitar 8 MB)." }
                         val mat = material.copy(
@@ -924,54 +925,58 @@ class BaristamaRepository(
             val finalMaterial = prepared.first
             val chunksToWrite = prepared.second
 
-            // Upload all PDF chunks in parallel BEFORE committing the parent material document,
-            // so listeners never see a material whose chunks are not yet available on the server.
-            if (chunksToWrite != null) {
-                if (chunksToWrite.isNotEmpty()) {
-                    coroutineScope {
-                        chunksToWrite.chunked(4).forEachIndexed { groupIdx, group ->
-                            group.mapIndexed { offset, chunkStr ->
-                                val index = groupIdx * 4 + offset
-                                async {
-                                    val chunkPayload = mapOf(
-                                        "userId" to uid,
-                                        "materialId" to docRef.id,
-                                        "chunkIndex" to index,
-                                        "chunkData" to chunkStr,
-                                        "createdAt" to FieldValue.serverTimestamp()
-                                    )
-                                    docRef.collection("pdfChunks")
-                                        .document(index.toString())
-                                        .set(chunkPayload)
-                                        .await()
-                                }
-                            }.awaitAll()
+            withTimeout(45_000L) {
+                // Upload all PDF chunks in parallel BEFORE committing the parent material document,
+                // so listeners never see a material whose chunks are not yet available on the server.
+                if (chunksToWrite != null) {
+                    if (chunksToWrite.isNotEmpty()) {
+                        coroutineScope {
+                            chunksToWrite.chunked(6).forEachIndexed { groupIdx, group ->
+                                group.mapIndexed { offset, chunkStr ->
+                                    val index = groupIdx * 6 + offset
+                                    async {
+                                        val chunkPayload = mapOf(
+                                            "userId" to uid,
+                                            "materialId" to docRef.id,
+                                            "chunkIndex" to index,
+                                            "chunkData" to chunkStr,
+                                            "createdAt" to FieldValue.serverTimestamp()
+                                        )
+                                        docRef.collection("pdfChunks")
+                                            .document(index.toString())
+                                            .set(chunkPayload)
+                                            .await()
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                    }
+
+                    if (!isNew) {
+                        val existingChunks = runCatching { docRef.collection("pdfChunks").get().await() }.getOrNull()
+                        if (existingChunks != null && !existingChunks.isEmpty) {
+                            val staleRefs = existingChunks.documents.filter { doc ->
+                                val idx = (doc.getLong("chunkIndex") ?: doc.id.toLongOrNull() ?: -1L).toInt()
+                                chunksToWrite.isEmpty() || idx >= chunksToWrite.size || idx < 0
+                            }
+                            staleRefs.chunked(300).forEach { batchDocs ->
+                                val delBatch = db.batch()
+                                batchDocs.forEach { delBatch.delete(it.reference) }
+                                delBatch.commit().await()
+                            }
                         }
                     }
                 }
 
-                if (!isNew) {
-                    val existingChunks = runCatching { docRef.collection("pdfChunks").get().await() }.getOrNull()
-                    if (existingChunks != null && !existingChunks.isEmpty) {
-                        val staleRefs = existingChunks.documents.filter { doc ->
-                            val idx = (doc.getLong("chunkIndex") ?: doc.id.toLongOrNull() ?: -1L).toInt()
-                            chunksToWrite.isEmpty() || idx >= chunksToWrite.size || idx < 0
-                        }
-                        staleRefs.chunked(300).forEach { batchDocs ->
-                            val delBatch = db.batch()
-                            batchDocs.forEach { delBatch.delete(it.reference) }
-                            delBatch.commit().await()
-                        }
-                    }
+                if (isNew) {
+                    docRef.set(finalMaterial.toCreateMap(uid)).await()
+                } else {
+                    docRef.update(finalMaterial.toUpdateMap()).await()
                 }
-            }
-
-            if (isNew) {
-                docRef.set(finalMaterial.toCreateMap(uid)).await()
-            } else {
-                docRef.update(finalMaterial.toUpdateMap()).await()
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Waktu unggah PDF habis. Periksa koneksi internet Anda dan coba lagi."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1103,6 +1108,29 @@ class BaristamaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteQuizAttempt(id: String): Result<Unit> = deleteDoc("quizAttempts", id)
+
+    suspend fun deleteQuizAttempts(ids: List<String>): Result<Unit> {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(Unit)
+        return try {
+            val uid = requireUserId()
+            cleanIds.chunked(300).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { docId ->
+                    batch.delete(userDoc(uid).collection("quizAttempts").document(docId))
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/quizAttempts")
             Result.failure(e)
         }
     }

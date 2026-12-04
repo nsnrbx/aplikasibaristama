@@ -66,6 +66,7 @@ import com.example.R
 import com.example.data.model.AppRole
 import com.example.data.model.GalleryPhoto
 import com.example.ui.components.BaristamaScrollableTabs
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
@@ -109,6 +110,7 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
     var selectedPhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
     var editingPhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
+    var pendingDeletePhoto by remember { mutableStateOf<GalleryPhoto?>(null) }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val filteredPhotos = remember(photos, selectedCategory) {
@@ -179,7 +181,7 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
                                     editingPhoto = photo
                                     showFormDialog = true
                                 },
-                                onDelete = { viewModel.deleteGalleryPhoto(photo.id) },
+                                onDelete = { pendingDeletePhoto = photo },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -250,6 +252,18 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
             onSave = { photo ->
                 viewModel.saveGalleryPhoto(photo)
                 showFormDialog = false
+            }
+        )
+    }
+
+    pendingDeletePhoto?.let { photo ->
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Foto dokumentasi \"${photo.title}\" akan dihapus dari galeri.",
+            onDismiss = { pendingDeletePhoto = null },
+            onConfirm = {
+                viewModel.deleteGalleryPhoto(photo.id)
+                pendingDeletePhoto = null
             }
         )
     }
@@ -376,6 +390,7 @@ private fun GalleryFormDialog(
     var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
     var presetKey by remember { mutableStateOf(initial?.presetKey ?: "activity") }
     var pendingCropModel by remember { mutableStateOf<Any?>(null) }
+    var confirmRemovePhoto by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { pendingCropModel = it }
@@ -417,6 +432,11 @@ private fun GalleryFormDialog(
                             onClick = { pendingCropModel = decodePhotoModel(photoUri) ?: photoUri }
                         ) {
                             Icon(Icons.Rounded.Crop, contentDescription = "Resize Foto", modifier = Modifier.size(16.dp))
+                        }
+                        OutlinedButton(
+                            onClick = { confirmRemovePhoto = true }
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Hapus Foto", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -484,11 +504,24 @@ private fun GalleryFormDialog(
         PhotoCropResizeDialog(
             sourceModel = srcModel,
             title = "Edit Foto Dokumentasi Galeri",
-            maxBase64Chars = 150_000,
+            maxBase64Chars = 300_000,
+            aspectRatio = 16f / 9f,
             onDismiss = { pendingCropModel = null },
             onApply = { encoded ->
                 photoUri = encoded
                 pendingCropModel = null
+            }
+        )
+    }
+
+    if (confirmRemovePhoto) {
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Foto dokumentasi yang dipilih akan dihapus dari formulir galeri ini.",
+            onDismiss = { confirmRemovePhoto = false },
+            onConfirm = {
+                photoUri = ""
+                confirmRemovePhoto = false
             }
         )
     }

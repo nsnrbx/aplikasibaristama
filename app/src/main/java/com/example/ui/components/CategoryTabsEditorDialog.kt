@@ -36,7 +36,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -144,6 +146,7 @@ fun CategoryTabsEditorDialog(
             currentCategories.forEach { add(EditableTabEntry(originalName = it, text = it)) }
         }
     }
+    var pendingDeleteTabIndex by remember { mutableStateOf<Int?>(null) }
     val primaryColor = MaterialTheme.colorScheme.primary
 
     val cleanedCategories = entries.map { it.text.trim() }
@@ -186,7 +189,7 @@ fun CategoryTabsEditorDialog(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
-                            onClick = { if (entries.size > 1) entries.removeAt(index) },
+                            onClick = { if (entries.size > 1) pendingDeleteTabIndex = index },
                             enabled = entries.size > 1,
                             modifier = Modifier.size(48.dp)
                         ) {
@@ -255,4 +258,19 @@ fun CategoryTabsEditorDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    pendingDeleteTabIndex?.let { idx ->
+        val tabName = entries.getOrNull(idx)?.text?.ifBlank { "Tab ${idx + 1}" }.orEmpty()
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Tab \"$tabName\" akan dihapus dari daftar kategori.",
+            onDismiss = { pendingDeleteTabIndex = null },
+            onConfirm = {
+                if (idx in entries.indices && entries.size > 1) {
+                    entries.removeAt(idx)
+                }
+                pendingDeleteTabIndex = null
+            }
+        )
+    }
 }

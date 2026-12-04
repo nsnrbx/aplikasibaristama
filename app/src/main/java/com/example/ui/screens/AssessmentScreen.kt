@@ -61,6 +61,7 @@ import com.example.data.model.AppRole
 import com.example.data.model.MemberAssessment
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.ChartSeriesItem
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.HorizontalBarChart
 import com.example.ui.components.PillTabItem
@@ -123,6 +124,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Daftar Nilai, 1: Rekap Grafik (Admin/Pembina only)
     var showCreateDialog by remember { mutableStateOf(false) }
+    var pendingDeleteAssessment by remember { mutableStateOf<MemberAssessment?>(null) }
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
@@ -308,7 +310,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
                                     }
                                     if (canEdit) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                            IconButton(onClick = { viewModel.deleteAssessment(a.id) }) {
+                                            IconButton(onClick = { pendingDeleteAssessment = a }) {
                                                 Icon(Icons.Rounded.Delete, contentDescription = "Hapus Penilaian", tint = MaterialTheme.colorScheme.error)
                                             }
                                         }
@@ -388,6 +390,19 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { showCreateDialog = false }) { Text("Batal") }
+            }
+        )
+    }
+
+    pendingDeleteAssessment?.let { assessment ->
+        val memberName = memberMap[assessment.memberId]?.fullName ?: "Anggota"
+        DeleteConfirmDialog(
+            title = "Hapus data ini?",
+            message = "Catatan penilaian untuk \"$memberName\" (${assessment.periodLabel}) akan dihapus permanen.",
+            onDismiss = { pendingDeleteAssessment = null },
+            onConfirm = {
+                viewModel.deleteAssessment(assessment.id)
+                pendingDeleteAssessment = null
             }
         )
     }

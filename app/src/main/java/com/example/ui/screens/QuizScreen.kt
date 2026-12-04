@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -75,6 +76,7 @@ import com.example.data.model.QuizAttempt
 import com.example.data.model.QuizQuestion
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.CategoryTabsEditorDialog
+import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillTabItem
@@ -91,6 +93,12 @@ import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.delay
 
+private data class RankedQuizEntry(
+    val bestAttempt: QuizAttempt,
+    val submitCount: Int,
+    val attemptIds: List<String>
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuizScreen(viewModel: BaristamaViewModel) {
@@ -102,7 +110,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     val attemptsState by viewModel.quizAttemptsState.collectAsStateWithLifecycle()
 
     val allQuestions = (questionsState as? UiState.Success)?.data.orEmpty()
-    val attempts = (attemptsState as? UiState.Success)?.data.orEmpty().sortedByDescending { it.score }
+    val allAttempts = (attemptsState as? UiState.Success)?.data.orEmpty()
     val canManageQuiz = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
     val quizCategories = appConfig.resolvedQuizCategories
@@ -110,6 +118,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
 
     var setupTab by remember { mutableIntStateOf(0) } // 0 = Mulai Kuis, 1 = Peringkat, 2 = Bank Soal (Admin/Pembina)
     var selectedCategory by remember { mutableStateOf("Semua Kategori") }
+    var leaderboardCategory by remember { mutableStateOf("Semua Kategori") }
     var bankCategory by remember { mutableStateOf("Semua Kategori") }
     var selectedCount by remember { mutableIntStateOf(questionCountOptions.first()) }
     var participantName by remember(activeName) { mutableStateOf(activeName) }
@@ -124,6 +133,48 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     var showQuestionDialog by remember { mutableStateOf(false) }
     var showEditTabsDialog by remember { mutableStateOf(false) }
     var showEditCountsDialog by remember { mutableStateOf(false) }
+    var pendingDeleteRankEntry by remember { mutableStateOf<RankedQuizEntry?>(null) }
+    var showClearLeaderboardConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteQuestion by remember { mutableStateOf<QuizQuestion?>(null) }
+
+    val attemptCountsByCategory = remember(allAttempts, quizCategories) {
+        quizCategories.associateWith { cat ->
+            allAttempts
+                .filter { it.category.equals(cat, ignoreCase = true) }
+                .distinctBy { it.participantName.trim().lowercase().ifBlank { it.id } }
+                .size
+        }
+    }
+
+    val rankedLeaderboard = remember(allAttempts, leaderboardCategory) {
+        val filtered = if (leaderboardCategory == "Semua Kategori") {
+            allAttempts
+        } else {
+            allAttempts.filter { it.category.equals(leaderboardCategory, ignoreCase = true) }
+        }
+        val bestComparator = compareBy<QuizAttempt>(
+            { it.score },
+            { it.totalQuestions },
+            { -it.durationSeconds }
+        )
+        filtered
+            .groupBy { it.participantName.trim().lowercase().ifBlank { it.id } }
+            .values
+            .mapNotNull { group ->
+                val best = group.maxWithOrNull(bestComparator) ?: return@mapNotNull null
+                RankedQuizEntry(
+                    bestAttempt = best,
+                    submitCount = group.size,
+                    attemptIds = group.map { it.id }.filter { it.isNotBlank() }
+                )
+            }
+            .sortedWith(
+                compareByDescending<RankedQuizEntry> { it.bestAttempt.score }
+                    .thenByDescending { it.bestAttempt.totalQuestions }
+                    .thenBy { it.bestAttempt.durationSeconds }
+                    .thenBy { it.bestAttempt.participantName.lowercase() }
+            )
+    }
 
     LaunchedEffect(canManageQuiz) {
         if (!canManageQuiz && setupTab == 2) setupTab = 0
@@ -132,6 +183,9 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     LaunchedEffect(quizCategories) {
         if (selectedCategory != "Semua Kategori" && selectedCategory !in quizCategories) {
             selectedCategory = "Semua Kategori"
+        }
+        if (leaderboardCategory != "Semua Kategori" && leaderboardCategory !in quizCategories) {
+            leaderboardCategory = "Semua Kategori"
         }
         if (bankCategory != "Semua Kategori" && bankCategory !in quizCategories) {
             bankCategory = "Semua Kategori"
@@ -323,18 +377,55 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item {
-                                SectionHeader("Papan Peringkat & Riwayat Nilai", "Skor terbaik anggota ${appConfig.appName}")
+                                SectionHeader(
+                                    title = "Papan Peringkat & Riwayat Nilai",
+                                    subtitle = "Hanya menampilkan skor terbaik tiap peserta (tanpa duplikasi)",
+                                    trailing = if (canManageQuiz && rankedLeaderboard.isNotEmpty()) {
+                                        {
+                                            OutlinedButton(
+                                                onClick = { showClearLeaderboardConfirm = true },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("clear_quiz_leaderboard_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteSweep,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Hapus Riwayat", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    } else null
+                                )
                             }
-                            if (attempts.isEmpty()) {
+                            item {
+                                EditableCategoryTabSection(
+                                    title = "Kelompok Materi Kuis",
+                                    categories = quizCategories,
+                                    selectedCategory = leaderboardCategory,
+                                    canEditTabs = canEditTabs,
+                                    allLabel = "Semua Kategori",
+                                    onSelectCategory = { leaderboardCategory = it },
+                                    onEditTabsClick = { showEditTabsDialog = true },
+                                    countsByCategory = attemptCountsByCategory
+                                )
+                            }
+                            if (rankedLeaderboard.isEmpty()) {
                                 item {
                                     EmptyStatePanel(
                                         icon = Icons.Rounded.EmojiEvents,
-                                        title = "Belum ada riwayat skor kuis",
+                                        title = if (leaderboardCategory == "Semua Kategori") "Belum ada riwayat skor kuis" else "Belum ada skor di tab $leaderboardCategory",
                                         subtitle = "Selesaikan kuis di tab Mulai Kuis untuk masuk ke papan peringkat."
                                     )
                                 }
                             } else {
-                                itemsIndexed(attempts, key = { _, a -> a.id }) { idx, att ->
+                                itemsIndexed(
+                                    rankedLeaderboard,
+                                    key = { _, item -> item.bestAttempt.id }
+                                ) { idx, entry ->
+                                    val att = entry.bestAttempt
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -342,20 +433,27 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(14.dp),
+                                                .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = if (canManageQuiz) 6.dp else 14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Icon(
-                                                    Icons.Rounded.EmojiEvents,
-                                                    contentDescription = null,
-                                                    tint = if (idx == 0) ScoutGold else primaryColor
+                                            Icon(
+                                                Icons.Rounded.EmojiEvents,
+                                                contentDescription = null,
+                                                tint = if (idx == 0) ScoutGold else primaryColor
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    "${idx + 1}. ${att.participantName}",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
                                                 )
-                                                Column {
-                                                    Text("${idx + 1}. ${att.participantName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                                    Text("${att.category} • ${att.totalQuestions} Soal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
+                                                val attemptSuffix = if (entry.submitCount > 1) " • ${entry.submitCount}x percobaan (skor terbaik)" else ""
+                                                Text(
+                                                    "${att.category} • ${att.totalQuestions} Soal$attemptSuffix",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
                                             Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(10.dp)) {
                                                 Text(
@@ -365,6 +463,18 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                     color = ScoutOnGoldContainer,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                 )
+                                            }
+                                            if (canManageQuiz) {
+                                                IconButton(
+                                                    onClick = { pendingDeleteRankEntry = entry },
+                                                    modifier = Modifier.testTag("delete_rank_entry_${att.id}")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Delete,
+                                                        contentDescription = "Hapus riwayat ${att.participantName}",
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -448,7 +558,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                     }) {
                                                         Icon(Icons.Rounded.Edit, contentDescription = "Edit Soal")
                                                     }
-                                                    IconButton(onClick = { viewModel.deleteQuizQuestion(q.id) }) {
+                                                    IconButton(onClick = { pendingDeleteQuestion = q }) {
                                                         Icon(Icons.Rounded.Delete, contentDescription = "Hapus Soal", tint = MaterialTheme.colorScheme.error)
                                                     }
                                                 }
@@ -704,12 +814,13 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     if (showEditTabsDialog && canEditTabs) {
         CategoryTabsEditorDialog(
             title = "Sunting Tab Judul Kuis",
-            subtitle = "Sesuaikan pengelompokan jenis kuis sesuai bidang materi pramuka. Soal lama ikut diperbarui otomatis.",
+            subtitle = "Sesuaikan pengelompokan jenis kuis sesuai bidang materi pramuka. Soal dan riwayat lama ikut diperbarui otomatis.",
             currentCategories = quizCategories,
             defaultCategories = BaristamaAppConfig.DEFAULT_QUIZ_CATEGORIES,
             onDismiss = { showEditTabsDialog = false },
             onSave = { newCats, renames ->
                 renames[selectedCategory]?.let { selectedCategory = it }
+                renames[leaderboardCategory]?.let { leaderboardCategory = it }
                 renames[bankCategory]?.let { bankCategory = it }
                 viewModel.updateCategoryTabs("QUIZ", newCats, renames)
                 showEditTabsDialog = false
@@ -727,6 +838,45 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
             }
         )
     }
+
+    pendingDeleteRankEntry?.let { entry ->
+        DeleteConfirmDialog(
+            message = "Hapus seluruh riwayat nilai kuis milik \"${entry.bestAttempt.participantName}\" (${entry.submitCount} percobaan) dari papan peringkat?",
+            onDismiss = { pendingDeleteRankEntry = null },
+            onConfirm = {
+                viewModel.deleteQuizAttempts(entry.attemptIds)
+                pendingDeleteRankEntry = null
+            }
+        )
+    }
+
+    if (showClearLeaderboardConfirm) {
+        val targetAttempts = if (leaderboardCategory == "Semua Kategori") {
+            allAttempts
+        } else {
+            allAttempts.filter { it.category.equals(leaderboardCategory, ignoreCase = true) }
+        }
+        val scopeLabel = if (leaderboardCategory == "Semua Kategori") "semua kategori" else "kategori \"$leaderboardCategory\""
+        DeleteConfirmDialog(
+            message = "Hapus ${targetAttempts.size} riwayat nilai kuis pada $scopeLabel? Tindakan ini tidak dapat dibatalkan.",
+            onDismiss = { showClearLeaderboardConfirm = false },
+            onConfirm = {
+                viewModel.deleteQuizAttempts(targetAttempts.map { it.id })
+                showClearLeaderboardConfirm = false
+            }
+        )
+    }
+
+    pendingDeleteQuestion?.let { q ->
+        DeleteConfirmDialog(
+            message = "Hapus soal kuis \"${q.prompt.take(60)}\"?",
+            onDismiss = { pendingDeleteQuestion = null },
+            onConfirm = {
+                viewModel.deleteQuizQuestion(q.id)
+                pendingDeleteQuestion = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -739,6 +889,7 @@ private fun QuizQuestionCountsEditorDialog(
         mutableStateListOf<String>().apply { addAll(currentCounts.map { it.toString() }) }
     }
     var newCountText by remember { mutableStateOf("") }
+    var pendingDeleteCountIdx by remember { mutableStateOf<Int?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -772,7 +923,7 @@ private fun QuizQuestionCountsEditorDialog(
                             modifier = Modifier.weight(1f)
                         )
                         if (editableCounts.size > 1) {
-                            IconButton(onClick = { editableCounts.removeAt(idx) }) {
+                            IconButton(onClick = { pendingDeleteCountIdx = idx }) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Hapus opsi jumlah", tint = MaterialTheme.colorScheme.error)
                             }
                         }
@@ -830,6 +981,20 @@ private fun QuizQuestionCountsEditorDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    pendingDeleteCountIdx?.let { idx ->
+        val labelValue = editableCounts.getOrNull(idx).orEmpty()
+        DeleteConfirmDialog(
+            message = "Hapus pilihan jumlah $labelValue soal?",
+            onDismiss = { pendingDeleteCountIdx = null },
+            onConfirm = {
+                if (idx in editableCounts.indices && editableCounts.size > 1) {
+                    editableCounts.removeAt(idx)
+                }
+                pendingDeleteCountIdx = null
+            }
+        )
+    }
 }
 
 @Composable
