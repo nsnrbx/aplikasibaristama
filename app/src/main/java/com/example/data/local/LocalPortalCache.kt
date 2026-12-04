@@ -90,6 +90,7 @@ class LocalPortalCache(context: Context) {
                     snapshot.staffAccounts.forEach { s ->
                         put(JSONObject().apply {
                             put("id", s.id)
+                            put("userId", s.userId)
                             put("username", s.username)
                             put("pinCode", s.pinCode)
                             put("fullName", s.fullName)
@@ -310,13 +311,15 @@ class LocalPortalCache(context: Context) {
     }
 
     fun authenticateMember(username: String, pin: String): StaffAccount? {
-        val cleanUser = username.trim()
-        val cleanPin = pin.trim()
-        if (cleanUser.isEmpty() || cleanPin.isEmpty()) return null
+        val cleanUser = username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
+        val cleanPin = pin.trim().filter { it.isLetterOrDigit() }
+        if (cleanUser.length < 2 || cleanPin.length < 4) return null
         return load().staffAccounts.firstOrNull { acc ->
+            val storedUser = acc.username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
+            val storedPin = acc.pinCode.trim()
             acc.active &&
-                acc.username.equals(cleanUser, ignoreCase = true) &&
-                acc.pinCode == cleanPin
+                storedUser.equals(cleanUser, ignoreCase = true) &&
+                storedPin == cleanPin
         }
     }
 
@@ -438,6 +441,7 @@ private fun JSONArray?.toStaffList(): List<StaffAccount> {
         val o = getJSONObject(i)
         StaffAccount(
             id = o.optString("id"),
+            userId = o.optString("userId"),
             username = o.optString("username"),
             pinCode = o.optString("pinCode"),
             fullName = o.optString("fullName"),

@@ -274,12 +274,10 @@ class BaristamaViewModel(
                         .onFailure { err ->
                             _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
                         }
+                    repository.syncAllMemberLoginsForUser(currentUserId)
                 } finally {
                     _isBusy.value = false
                 }
-            }
-            viewModelScope.launch {
-                repository.syncAllMemberLoginsForUser(currentUserId)
             }
         }
     }
@@ -326,27 +324,73 @@ class BaristamaViewModel(
         }
     }
 
+    fun syncMemberLoginsNow() {
+        if (currentUserId.isBlank() || isMemberPinSession) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.syncAllMemberLoginsForUser(currentUserId)
+                    .onSuccess { count ->
+                        _feedbackMessage.value = if (count > 0) {
+                            "$count akun login siswa berhasil disinkronkan ke server!"
+                        } else {
+                            "Semua akun login siswa sudah sinkron dengan server."
+                        }
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyinkronkan akun login."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun saveStaffAccount(account: StaffAccount) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
+            return
+        }
+        val cleanUser = repository.normalizeMemberUsername(account.username)
+        val cleanPin = account.pinCode.trim().filter { it.isLetterOrDigit() }
+        val cleanName = account.fullName.trim()
+        val duplicateUser = _cachedSnapshot.value.staffAccounts.firstOrNull {
+            it.id != account.id &&
+                repository.normalizeMemberUsername(it.username).equals(cleanUser, ignoreCase = true)
+        }
+        if (duplicateUser != null) {
+            _feedbackMessage.value = "Username \"$cleanUser\" sudah digunakan oleh ${duplicateUser.fullName}."
+            return
+        }
+
         val autoLinkedId = if (account.appRole == AppRole.ANGGOTA && account.linkedMemberId.isBlank()) {
+            val cleanNameNorm = cleanName.replace(Regex("\\s+"), " ")
             _cachedSnapshot.value.members.firstOrNull {
-                it.fullName.trim().equals(account.fullName.trim(), ignoreCase = true)
+                it.fullName.trim().replace(Regex("\\s+"), " ").equals(cleanNameNorm, ignoreCase = true) ||
+                    it.nia.trim().equals(cleanUser, ignoreCase = true)
             }?.id.orEmpty()
         } else {
             account.linkedMemberId.trim()
         }
-        val normalizedAccount = account.copy(linkedMemberId = autoLinkedId)
-        updatePortalSnapshot { snap ->
-            val cleanAcc = normalizedAccount.copy(
-                id = normalizedAccount.id.ifBlank { "local_${System.currentTimeMillis()}" },
-                userId = currentUserId
-            )
-            val rest = snap.staffAccounts.filterNot {
-                it.id == cleanAcc.id || it.username.equals(cleanAcc.username, ignoreCase = true)
+        val normalizedAccount = account.copy(
+            username = cleanUser,
+            pinCode = cleanPin,
+            fullName = cleanName,
+            linkedMemberId = autoLinkedId
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.saveStaffAccount(normalizedAccount)
+                    .onSuccess {
+                        _feedbackMessage.value = "Akun login \"$cleanUser\" berhasil disimpan & siap digunakan online!"
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan akun login."
+                    }
+            } finally {
+                _isBusy.value = false
             }
-            snap.copy(hostUserId = currentUserId, staffAccounts = rest + cleanAcc)
-        }
-        runMutation("Akun login berhasil disimpan & disinkronkan online") {
-            repository.saveStaffAccount(normalizedAccount)
         }
     }
 

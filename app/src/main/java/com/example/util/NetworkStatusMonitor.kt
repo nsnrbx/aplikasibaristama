@@ -98,11 +98,13 @@ private fun readActiveNetworkInfo(cm: ConnectivityManager): Triple<Boolean, Bool
     return Triple(hasInternet, isValidated, downstreamKbps to transport)
 }
 
-private suspend fun measureTcpLatencyMs(): Long? = withContext(Dispatchers.IO) {
+private suspend fun measureTcpLatencyMs(cm: ConnectivityManager): Long? = withContext(Dispatchers.IO) {
     val start = System.currentTimeMillis()
     runCatching {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(PROBE_HOST, PROBE_PORT), PROBE_TIMEOUT_MS)
+        val activeNet = cm.activeNetwork
+        val socket = activeNet?.socketFactory?.createSocket() ?: Socket()
+        socket.use { s ->
+            s.connect(InetSocketAddress(PROBE_HOST, PROBE_PORT), PROBE_TIMEOUT_MS)
         }
         (System.currentTimeMillis() - start).coerceAtLeast(1L)
     }.getOrNull()
@@ -119,12 +121,11 @@ private suspend fun evaluateCurrentNetworkStatus(cm: ConnectivityManager): Netwo
         )
     }
 
-    val latency = measureTcpLatencyMs()
+    val latency = measureTcpLatencyMs(cm)
     val quality = when {
-        latency == null && !isValidated -> NetworkQuality.OFFLINE
-        latency == null && isValidated -> NetworkQuality.LAGGING
+        latency == null -> NetworkQuality.LAGGING
         !isValidated -> NetworkQuality.LAGGING
-        latency != null && latency >= LAG_THRESHOLD_MS -> NetworkQuality.LAGGING
+        latency >= LAG_THRESHOLD_MS -> NetworkQuality.LAGGING
         downstreamKbps in 1..900 -> NetworkQuality.LAGGING
         else -> NetworkQuality.ONLINE
     }

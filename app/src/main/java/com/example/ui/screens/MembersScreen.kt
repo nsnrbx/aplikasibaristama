@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -371,11 +372,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                     reguPutraName = appConfig.reguPutraName,
                                     onOpenCard = { cardMember = member },
                                     onManagePin = {
-                                        val suggestedUser = member.fullName.lowercase()
-                                            .replace(" ", "")
-                                            .filter { it.isLetterOrDigit() }
-                                            .take(12)
-                                            .ifBlank { member.nia.filter { it.isLetterOrDigit() } }
+                                        val suggestedUser = buildUniqueSuggestedUsername(member, staffAccounts)
                                         accountDialogSeed = linkedAccount ?: StaffAccount(
                                             username = suggestedUser,
                                             pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
@@ -447,11 +444,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                     reguPutraName = appConfig.reguPutraName,
                                     onOpenCard = { cardMember = member },
                                     onManagePin = {
-                                        val suggestedUser = member.fullName.lowercase()
-                                            .replace(" ", "")
-                                            .filter { it.isLetterOrDigit() }
-                                            .take(12)
-                                            .ifBlank { member.nia.filter { it.isLetterOrDigit() } }
+                                        val suggestedUser = buildUniqueSuggestedUsername(member, staffAccounts)
                                         accountDialogSeed = linkedAccount ?: StaffAccount(
                                             username = suggestedUser,
                                             pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
@@ -491,26 +484,36 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         }
                         if (isAdmin) {
                             item {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            accountDialogSeed = StaffAccount(role = AppRole.ANGGOTA.name)
-                                            showAccountDialog = true
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Buat Akun PIN")
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                accountDialogSeed = StaffAccount(role = AppRole.ANGGOTA.name)
+                                                showAccountDialog = true
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Buat Akun PIN")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { shareAccountsLauncher.launch("Akun_Anggota_${appConfig.appName}.json") },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Ekspor (.json)")
+                                        }
                                     }
                                     OutlinedButton(
-                                        onClick = { shareAccountsLauncher.launch("Akun_Anggota_${appConfig.appName}.json") },
-                                        modifier = Modifier.weight(1f)
+                                        onClick = { viewModel.syncMemberLoginsNow() },
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Ekspor (.json)")
+                                        Text("Sinkronkan Semua Akun Login ke Server")
                                     }
                                 }
                             }
@@ -809,6 +812,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
         StaffAccountDialog(
             initial = accountDialogSeed,
             members = allMembers,
+            existingAccounts = staffAccounts,
             onDismiss = { showAccountDialog = false },
             onSave = { acc ->
                 viewModel.saveStaffAccount(acc)
@@ -1524,4 +1528,27 @@ fun SimpleDropdownField(
             }
         }
     }
+}
+
+private fun buildUniqueSuggestedUsername(
+    member: ScoutMember,
+    existing: List<StaffAccount>
+): String {
+    val base = member.fullName.lowercase()
+        .filter { it.isLetterOrDigit() }
+        .take(12)
+        .ifBlank { member.nia.lowercase().filter { it.isLetterOrDigit() } }
+        .ifBlank { "anggota" }
+    val used = existing.map {
+        it.username.trim().filterNot { ch -> ch.isWhitespace() }.removePrefix("@").lowercase()
+    }.toSet()
+    if (base.lowercase() !in used) return base
+    val niaSuffix = member.nia.lowercase().filter { it.isLetterOrDigit() }.takeLast(3)
+    if (niaSuffix.isNotBlank()) {
+        val withNia = "${base.take(10)}$niaSuffix"
+        if (withNia.lowercase() !in used) return withNia
+    }
+    var idx = 2
+    while ("$base$idx".lowercase() in used) idx++
+    return "$base$idx"
 }

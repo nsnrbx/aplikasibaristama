@@ -92,6 +92,7 @@ import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.firebase.BaristamaRepository
+import com.example.data.firebase.MemberLoginOutcome
 import com.example.data.firebase.OnlineMemberSession
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.onGoogleSignInClicked
@@ -437,8 +438,9 @@ fun AuthScreen(
 
                                 OutlinedTextField(
                                     value = username,
-                                    onValueChange = { username = it },
+                                    onValueChange = { username = it.filter { ch -> !ch.isWhitespace() } },
                                     label = { Text("Username Anggota") },
+                                    placeholder = { Text("Contoh: budi123 (tanpa spasi)") },
                                     leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                                     singleLine = true,
                                     modifier = Modifier
@@ -450,6 +452,7 @@ fun AuthScreen(
                                     value = pinCode,
                                     onValueChange = { pinCode = it.filter { ch -> ch.isLetterOrDigit() } },
                                     label = { Text("PIN Login") },
+                                    placeholder = { Text("Minimal 4 karakter (angka/huruf)") },
                                     leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
                                     trailingIcon = {
                                         IconButton(onClick = { showPin = !showPin }) {
@@ -460,7 +463,7 @@ fun AuthScreen(
                                         }
                                     },
                                     visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -511,54 +514,80 @@ fun AuthScreen(
 
                                 Button(
                                     onClick = {
-                                        if (networkStatus.quality == NetworkQuality.OFFLINE) {
-                                            refreshNetwork()
-                                            errorMessage = "HP Anda sedang offline (tidak terhubung ke internet). Aktifkan Wi-Fi atau Data Seluler terlebih dahulu karena aplikasi Baristama terintegrasi secara online."
-                                            infoMessage = null
-                                            return@Button
-                                        }
+                                        val cleanUser = username.trim().filterNot { it.isWhitespace() }
+                                        val cleanPin = pinCode.trim().filter { it.isLetterOrDigit() }
                                         errorMessage = null
                                         infoMessage = null
                                         isLoading = true
                                         scope.launch {
-                                            val onlineRes = repository.authenticateMemberOnline(username, pinCode)
-                                            val onlineSession = onlineRes.getOrNull()
-                                            if (onlineSession != null) {
-                                                portalCache.cacheAuthenticatedMember(onlineSession.account, onlineSession.hostUserId)
-                                                portalCache.saveMemberLogin(
-                                                    username = username,
-                                                    pin = pinCode,
-                                                    hostUserId = onlineSession.hostUserId,
-                                                    remember = rememberLogin,
-                                                    autoRestore = rememberLogin
-                                                )
-                                                isLoading = false
-                                                onMemberPinSuccess(onlineSession)
-                                            } else {
-                                                val localMatched = portalCache.authenticateMember(username, pinCode)
-                                                if (localMatched != null) {
-                                                    val fallbackHostUid = localMatched.userId.ifBlank { portalCache.load().hostUserId }
+                                            val onlineRes = repository.authenticateMemberOnline(cleanUser, cleanPin)
+                                            when (val outcome = onlineRes.getOrNull()) {
+                                                is MemberLoginOutcome.Success -> {
+                                                    val onlineSession = outcome.session
+                                                    val resolvedUsername = onlineSession.account.username
+                                                        .ifBlank { cleanUser.removePrefix("@") }
+                                                    portalCache.cacheAuthenticatedMember(onlineSession.account, onlineSession.hostUserId)
                                                     portalCache.saveMemberLogin(
-                                                        username = username,
-                                                        pin = pinCode,
-                                                        hostUserId = fallbackHostUid,
+                                                        username = resolvedUsername,
+                                                        pin = onlineSession.account.pinCode.ifBlank { cleanPin },
+                                                        hostUserId = onlineSession.hostUserId,
                                                         remember = rememberLogin,
                                                         autoRestore = rememberLogin
                                                     )
                                                     isLoading = false
-                                                    onMemberPinSuccess(OnlineMemberSession(localMatched, fallbackHostUid))
-                                                } else {
+                                                    onMemberPinSuccess(onlineSession)
+                                                }
+                                                is MemberLoginOutcome.Inactive -> {
                                                     isLoading = false
-                                                    errorMessage = if (onlineRes.isFailure) {
-                                                        "Gagal terhubung ke server online. Periksa koneksi internet Anda atau coba beberapa saat lagi."
+                                                    errorMessage = "Akun \"${outcome.fullName}\" sedang dinonaktifkan oleh Admin. Hubungi Pembina/Admin Gudep."
+                                                }
+                                                MemberLoginOutcome.NotFound -> {
+                                                    val localMatched = portalCache.authenticateMember(cleanUser, cleanPin)
+                                                    val fallbackHostUid = localMatched?.userId?.ifBlank { portalCache.load().hostUserId }.orEmpty()
+                                                    if (localMatched != null && fallbackHostUid.isNotBlank()) {
+                                                        portalCache.saveMemberLogin(
+                                                            username = localMatched.username.ifBlank { cleanUser.removePrefix("@") },
+                                                            pin = localMatched.pinCode.ifBlank { cleanPin },
+                                                            hostUserId = fallbackHostUid,
+                                                            remember = rememberLogin,
+                                                            autoRestore = rememberLogin
+                                                        )
+                                                        isLoading = false
+                                                        onMemberPinSuccess(OnlineMemberSession(localMatched, fallbackHostUid))
                                                     } else {
-                                                        "Username atau PIN tidak ditemukan, atau akun sedang nonaktif. Pastikan Admin sudah membuat akun Anda."
+                                                        isLoading = false
+                                                        errorMessage = "Username atau PIN tidak sesuai atau belum terdaftar. Pastikan penulisan username (tanpa spasi) dan PIN dari Admin sudah benar."
+                                                    }
+                                                }
+                                                null -> {
+                                                    val localMatched = portalCache.authenticateMember(cleanUser, cleanPin)
+                                                    val fallbackHostUid = localMatched?.userId?.ifBlank { portalCache.load().hostUserId }.orEmpty()
+                                                    if (localMatched != null && fallbackHostUid.isNotBlank()) {
+                                                        portalCache.saveMemberLogin(
+                                                            username = localMatched.username.ifBlank { cleanUser.removePrefix("@") },
+                                                            pin = localMatched.pinCode.ifBlank { cleanPin },
+                                                            hostUserId = fallbackHostUid,
+                                                            remember = rememberLogin,
+                                                            autoRestore = rememberLogin
+                                                        )
+                                                        isLoading = false
+                                                        onMemberPinSuccess(OnlineMemberSession(localMatched, fallbackHostUid))
+                                                    } else {
+                                                        isLoading = false
+                                                        refreshNetwork()
+                                                        errorMessage = if (networkStatus.quality == NetworkQuality.OFFLINE) {
+                                                            "HP Anda sedang offline. Aktifkan Wi-Fi atau Data Seluler lalu coba masuk kembali."
+                                                        } else {
+                                                            "Gagal terhubung ke server online. Periksa koneksi internet Anda lalu coba beberapa saat lagi."
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     },
-                                    enabled = !isLoading && username.trim().length >= 2 && pinCode.trim().length >= 4,
+                                    enabled = !isLoading &&
+                                        username.trim().filterNot { it.isWhitespace() }.removePrefix("@").length >= 2 &&
+                                        pinCode.trim().filter { it.isLetterOrDigit() }.length >= 4,
                                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier

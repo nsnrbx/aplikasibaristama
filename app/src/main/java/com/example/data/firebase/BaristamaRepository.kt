@@ -54,6 +54,12 @@ data class OnlineMemberSession(
     val hostUserId: String
 )
 
+sealed interface MemberLoginOutcome {
+    data class Success(val session: OnlineMemberSession) : MemberLoginOutcome
+    data class Inactive(val fullName: String) : MemberLoginOutcome
+    data object NotFound : MemberLoginOutcome
+}
+
 class BaristamaRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
@@ -73,6 +79,9 @@ class BaristamaRepository(
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
+    fun normalizeMemberUsername(raw: String): String =
+        raw.trim().filterNot { it.isWhitespace() }.removePrefix("@")
+
     fun computeMemberLoginKey(username: String, pinCode: String): String {
         val normalized = "${username.trim().lowercase()}|${pinCode.trim()}"
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -83,47 +92,123 @@ class BaristamaRepository(
     suspend fun authenticateMemberOnline(
         username: String,
         pinCode: String
-    ): Result<OnlineMemberSession?> {
-        val cleanUser = username.trim()
-        val cleanPin = pinCode.trim()
-        if (cleanUser.length < 2 || cleanPin.length < 4) return Result.success(null)
-        val loginKey = computeMemberLoginKey(cleanUser, cleanPin)
-        val path = "memberLogins/$loginKey"
-        return try {
-            val snap = db.collection("memberLogins").document(loginKey).get().await()
-            if (!snap.exists()) return Result.success(null)
-            val active = snap.getBoolean("active") ?: false
-            val hostUserId = snap.getString("hostUserId").orEmpty()
-            val staffId = snap.getString("staffId").orEmpty()
-            val uname = snap.getString("username").orEmpty().ifBlank { cleanUser }
-            val fullName = snap.getString("fullName").orEmpty().ifBlank { uname }
-            val role = snap.getString("role").orEmpty().ifBlank { "ANGGOTA" }
-            val linkedMemberId = snap.getString("linkedMemberId").orEmpty()
-            if (!active || hostUserId.isBlank()) {
-                Result.success(null)
-            } else {
-                Result.success(
-                    OnlineMemberSession(
-                        account = StaffAccount(
-                            id = staffId,
-                            userId = hostUserId,
-                            username = uname,
-                            pinCode = cleanPin,
-                            fullName = fullName,
-                            role = role,
-                            linkedMemberId = linkedMemberId,
-                            active = active
-                        ),
-                        hostUserId = hostUserId
+    ): Result<MemberLoginOutcome> {
+        val rawCleanUser = username.trim().filterNot { it.isWhitespace() }
+        val cleanUser = rawCleanUser.removePrefix("@")
+        val cleanPin = pinCode.trim().filter { it.isLetterOrDigit() }
+        if (cleanUser.length < 2 || cleanPin.length < 4) {
+            return Result.success(MemberLoginOutcome.NotFound)
+        }
+
+        val userCandidates = listOf(cleanUser, rawCleanUser, "@$cleanUser")
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase() }
+        val pinCandidates = listOf(cleanPin, cleanPin.lowercase()).distinct()
+        val keysToTry = buildList {
+            for (u in userCandidates) {
+                for (p in pinCandidates) {
+                    add(computeMemberLoginKey(u, p) to p)
+                }
+            }
+        }.distinctBy { it.first }
+
+        var lastNetworkError: Exception? = null
+        var anyServerResponse = false
+
+        for ((loginKey, matchedPin) in keysToTry) {
+            val path = "memberLogins/$loginKey"
+            val docRef = db.collection("memberLogins").document(loginKey)
+            val snap = try {
+                withTimeout(9_000L) { docRef.get(Source.SERVER).await() }.also {
+                    anyServerResponse = true
+                }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    lastNetworkError = e
+                    runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                val firestoreErr = generateSequence(e as Throwable) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    handleFirestoreError(e, OperationType.GET, path)
+                    return Result.failure(e)
+                }
+                lastNetworkError = e
+                runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+            }
+
+            if (snap != null && snap.exists()) {
+                val active = snap.getBoolean("active") ?: false
+                val hostUserId = snap.getString("hostUserId").orEmpty()
+                val staffId = snap.getString("staffId").orEmpty()
+                val uname = snap.getString("username").orEmpty().ifBlank { cleanUser }
+                val fullName = snap.getString("fullName").orEmpty().ifBlank { uname }
+                val role = snap.getString("role").orEmpty().ifBlank { "ANGGOTA" }
+                val linkedMemberId = snap.getString("linkedMemberId").orEmpty()
+                if (hostUserId.isNotBlank()) {
+                    if (!active) {
+                        return Result.success(MemberLoginOutcome.Inactive(fullName))
+                    }
+                    return Result.success(
+                        MemberLoginOutcome.Success(
+                            OnlineMemberSession(
+                                account = StaffAccount(
+                                    id = staffId,
+                                    userId = hostUserId,
+                                    username = uname,
+                                    pinCode = matchedPin,
+                                    fullName = fullName,
+                                    role = role,
+                                    linkedMemberId = linkedMemberId,
+                                    active = true
+                                ),
+                                hostUserId = hostUserId
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        // Shared-device resilience: if an Admin account is signed in on this device ("Kunci ke Login Anggota"),
+        // verify directly against the signed-in host's staffAccounts and self-heal memberLogins.
+        val signedInUid = auth.currentUser?.uid.orEmpty()
+        if (signedInUid.isNotBlank()) {
+            val directStaffDocs = runCatching {
+                userDoc(signedInUid).collection("staffAccounts").get().await()
+            }.getOrNull()
+            val matchedDoc = directStaffDocs?.documents?.firstOrNull { doc ->
+                val acc = doc.toObject(StaffAccount::class.java) ?: return@firstOrNull false
+                val storedUser = normalizeMemberUsername(acc.username)
+                val storedPin = acc.pinCode.trim()
+                storedUser.equals(cleanUser, ignoreCase = true) &&
+                    (storedPin == cleanPin || storedPin == cleanPin.lowercase())
+            }
+            val matchedAcc = matchedDoc?.toObject(StaffAccount::class.java)?.copy(
+                id = matchedDoc.id,
+                userId = signedInUid
+            )
+            if (matchedAcc != null) {
+                if (!matchedAcc.active) {
+                    return Result.success(MemberLoginOutcome.Inactive(matchedAcc.fullName.ifBlank { cleanUser }))
+                }
+                runCatching { upsertMemberLoginIndex(signedInUid, matchedAcc.id, matchedAcc) }
+                return Result.success(
+                    MemberLoginOutcome.Success(
+                        OnlineMemberSession(account = matchedAcc, hostUserId = signedInUid)
                     )
                 )
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, path)
-            Result.failure(e)
         }
+
+        if (!anyServerResponse && lastNetworkError != null) {
+            return Result.failure(lastNetworkError)
+        }
+        return Result.success(MemberLoginOutcome.NotFound)
     }
 
     private fun <T> observeSubcollection(
@@ -490,105 +575,192 @@ class BaristamaRepository(
         staffId: String,
         account: StaffAccount
     ) {
-        val loginKey = computeMemberLoginKey(account.username, account.pinCode)
+        val cleanUsername = normalizeMemberUsername(account.username).take(60)
+        val cleanFullName = account.fullName.trim().take(120)
+        val cleanPin = account.pinCode.trim().filter { it.isLetterOrDigit() }.take(20)
+        val cleanLinkedId = account.linkedMemberId.trim().take(128)
+        val loginKey = computeMemberLoginKey(cleanUsername, cleanPin)
         val loginRef = db.collection("memberLogins").document(loginKey)
-        val existing = runCatching { loginRef.get().await() }.getOrNull()
+        val existing = runCatching {
+            withTimeout(7_000L) { loginRef.get(Source.SERVER).await() }
+        }.getOrElse {
+            runCatching { loginRef.get().await() }.getOrNull()
+        }
         val payload = buildMap<String, Any> {
             put("hostUserId", uid)
             put("staffId", staffId)
-            put("username", account.username.trim())
-            put("fullName", account.fullName.trim())
+            put("username", cleanUsername)
+            put("fullName", cleanFullName)
             put("role", account.appRole.name)
-            if (account.linkedMemberId.isNotBlank()) put("linkedMemberId", account.linkedMemberId.trim())
-            else if (existing?.exists() == true) put("linkedMemberId", "")
+            put("linkedMemberId", cleanLinkedId)
             put("active", account.active)
-            if (existing?.exists() != true) {
-                put("createdAt", FieldValue.serverTimestamp())
-            }
+            put("createdAt", FieldValue.serverTimestamp())
             put("updatedAt", FieldValue.serverTimestamp())
         }
         if (existing?.exists() == true) {
-            val updateMap = payload.toMutableMap().apply { remove("hostUserId") }
-            loginRef.update(updateMap).await()
+            val existingHostUid = existing.getString("hostUserId").orEmpty()
+            if (existingHostUid == uid) {
+                val updateMap = payload.toMutableMap().apply {
+                    remove("hostUserId")
+                    remove("createdAt")
+                }
+                loginRef.update(updateMap).await()
+            } else {
+                try {
+                    loginRef.delete().await()
+                    loginRef.set(payload).await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw IllegalStateException(
+                        "Kombinasi Username & PIN ini sudah dipakai di akun Admin lain. Ubah username atau PIN agar unik."
+                    )
+                }
+            }
         } else {
             loginRef.set(payload).await()
         }
     }
 
-    suspend fun syncAllMemberLoginsForUser(uid: String) {
-        runCatching {
-            val staffDocs = userDoc(uid).collection("staffAccounts").get().await()
+    suspend fun syncAllMemberLoginsForUser(uid: String): Result<Int> {
+        return try {
+            val staffDocs = runCatching {
+                withTimeout(10_000L) { userDoc(uid).collection("staffAccounts").get(Source.SERVER).await() }
+            }.getOrElse {
+                userDoc(uid).collection("staffAccounts").get().await()
+            }
             val memberDocs = runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
             val memberIdByName = memberDocs?.documents
                 ?.mapNotNull { doc ->
-                    val name = doc.getString("fullName")?.trim()?.lowercase().orEmpty()
+                    val name = doc.getString("fullName")?.trim()
+                        ?.replace(Regex("\\s+"), " ")
+                        ?.lowercase().orEmpty()
                     if (name.isBlank()) null else name to doc.id
                 }
                 ?.toMap()
                 .orEmpty()
+            val memberIdByNia = memberDocs?.documents
+                ?.mapNotNull { doc ->
+                    val nia = doc.getString("nia")?.trim()?.lowercase().orEmpty()
+                    if (nia.isBlank()) null else nia to doc.id
+                }
+                ?.toMap()
+                .orEmpty()
 
+            var syncedCount = 0
             staffDocs.documents.forEach { doc ->
                 val rawAcc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
+                val normalizedName = rawAcc.fullName.trim().replace(Regex("\\s+"), " ").lowercase()
+                val normalizedUser = normalizeMemberUsername(rawAcc.username)
                 val resolvedId = if (rawAcc.appRole == AppRole.ANGGOTA && rawAcc.linkedMemberId.isBlank()) {
-                    memberIdByName[rawAcc.fullName.trim().lowercase()].orEmpty()
+                    memberIdByName[normalizedName]
+                        ?: memberIdByNia[normalizedUser.lowercase()]
+                        ?: ""
                 } else {
                     rawAcc.linkedMemberId
                 }
-                val acc = if (resolvedId != rawAcc.linkedMemberId) {
+                val cleanPin = rawAcc.pinCode.trim().filter { it.isLetterOrDigit() }
+                val needsUsernameClean = normalizedUser != rawAcc.username.trim()
+                val acc = rawAcc.copy(
+                    username = normalizedUser,
+                    pinCode = cleanPin,
+                    linkedMemberId = resolvedId
+                )
+                if (resolvedId != rawAcc.linkedMemberId || needsUsernameClean) {
                     runCatching {
                         doc.reference.update(
                             mapOf(
-                                "linkedMemberId" to resolvedId,
+                                "username" to acc.username,
+                                "linkedMemberId" to acc.linkedMemberId,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
                     }
-                    rawAcc.copy(linkedMemberId = resolvedId)
-                } else {
-                    rawAcc
+                    if (needsUsernameClean && rawAcc.username.isNotBlank() && cleanPin.length >= 4) {
+                        val legacyKey = computeMemberLoginKey(rawAcc.username, cleanPin)
+                        runCatching { db.collection("memberLogins").document(legacyKey).delete().await() }
+                    }
                 }
-                if (acc.username.trim().length >= 2 && acc.pinCode.trim().length >= 4) {
-                    runCatching { upsertMemberLoginIndex(uid, doc.id, acc) }
+                if (acc.username.length >= 2 && acc.pinCode.length >= 4) {
+                    val loginKey = computeMemberLoginKey(acc.username, acc.pinCode)
+                    val existingLogin = runCatching {
+                        db.collection("memberLogins").document(loginKey).get(Source.SERVER).await()
+                    }.getOrNull()
+                    val needsUpsert = existingLogin == null ||
+                        !existingLogin.exists() ||
+                        existingLogin.getString("hostUserId") != uid ||
+                        existingLogin.getString("staffId") != doc.id ||
+                        existingLogin.getBoolean("active") != acc.active ||
+                        existingLogin.getString("linkedMemberId").orEmpty() != acc.linkedMemberId ||
+                        existingLogin.getString("username").orEmpty() != acc.username ||
+                        existingLogin.getString("fullName").orEmpty() != acc.fullName.trim() ||
+                        existingLogin.getString("role").orEmpty() != acc.appRole.name
+                    if (needsUpsert) {
+                        runCatching {
+                            upsertMemberLoginIndex(uid, doc.id, acc)
+                            syncedCount++
+                        }
+                    }
                 }
             }
+            Result.success(syncedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
     // Staff Accounts
     suspend fun saveStaffAccount(account: StaffAccount): Result<Unit> {
-        require(account.username.trim().length >= 2) { "Username minimal 2 karakter" }
-        require(account.pinCode.trim().length >= 4) { "PIN minimal 4 karakter" }
-        require(account.fullName.trim().length >= 2) { "Nama lengkap minimal 2 karakter" }
+        val cleanUsername = normalizeMemberUsername(account.username).take(60)
+        val cleanPin = account.pinCode.trim().filter { it.isLetterOrDigit() }.take(20)
+        val cleanFullName = account.fullName.trim().take(120)
+        require(cleanUsername.length >= 2) { "Username minimal 2 karakter (tanpa spasi & @)" }
+        require(cleanPin.length >= 4) { "PIN minimal 4 karakter" }
+        require(cleanFullName.length >= 2) { "Nama lengkap minimal 2 karakter" }
         return try {
             val uid = requireUserId()
+            val normalizedTargetName = cleanFullName.replace(Regex("\\s+"), " ")
             val resolvedLinkedId = if (account.appRole == AppRole.ANGGOTA && account.linkedMemberId.isBlank()) {
-                val targetName = account.fullName.trim()
                 val memberDocs = runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
                 memberDocs?.documents?.firstOrNull { doc ->
-                    doc.getString("fullName")?.trim().equals(targetName, ignoreCase = true)
+                    val docName = doc.getString("fullName")?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+                    val docNia = doc.getString("nia")?.trim().orEmpty()
+                    docName.equals(normalizedTargetName, ignoreCase = true) ||
+                        docNia.equals(cleanUsername, ignoreCase = true)
                 }?.id.orEmpty()
             } else {
                 account.linkedMemberId.trim()
             }
-            val resolvedAccount = account.copy(linkedMemberId = resolvedLinkedId)
+            val resolvedAccount = account.copy(
+                userId = uid,
+                username = cleanUsername,
+                pinCode = cleanPin,
+                fullName = cleanFullName,
+                linkedMemberId = resolvedLinkedId
+            )
             if (resolvedAccount.id.isBlank()) {
                 val docRef = userDoc(uid).collection("staffAccounts").document()
-                docRef.set(resolvedAccount.toCreateMap(uid)).await()
                 upsertMemberLoginIndex(uid, docRef.id, resolvedAccount)
+                docRef.set(resolvedAccount.toCreateMap(uid)).await()
             } else {
                 val docRef = userDoc(uid).collection("staffAccounts").document(resolvedAccount.id)
                 val oldSnap = runCatching { docRef.get().await() }.getOrNull()
                 val oldUsername = oldSnap?.getString("username").orEmpty()
                 val oldPin = oldSnap?.getString("pinCode").orEmpty()
-                docRef.update(resolvedAccount.toUpdateMap()).await()
+                upsertMemberLoginIndex(uid, resolvedAccount.id, resolvedAccount)
                 if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
-                    val oldKey = computeMemberLoginKey(oldUsername, oldPin)
                     val newKey = computeMemberLoginKey(resolvedAccount.username, resolvedAccount.pinCode)
-                    if (oldKey != newKey) {
-                        runCatching { db.collection("memberLogins").document(oldKey).delete().await() }
+                    val oldKeys = listOf(
+                        computeMemberLoginKey(oldUsername, oldPin),
+                        computeMemberLoginKey(normalizeMemberUsername(oldUsername), oldPin)
+                    ).distinct()
+                    oldKeys.filter { it != newKey }.forEach { staleKey ->
+                        runCatching { db.collection("memberLogins").document(staleKey).delete().await() }
                     }
                 }
-                upsertMemberLoginIndex(uid, resolvedAccount.id, resolvedAccount)
+                docRef.update(resolvedAccount.toUpdateMap()).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -607,8 +779,13 @@ class BaristamaRepository(
             val oldUsername = oldSnap?.getString("username").orEmpty()
             val oldPin = oldSnap?.getString("pinCode").orEmpty()
             if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
-                val oldKey = computeMemberLoginKey(oldUsername, oldPin)
-                runCatching { db.collection("memberLogins").document(oldKey).delete().await() }
+                val oldKeys = listOf(
+                    computeMemberLoginKey(oldUsername, oldPin),
+                    computeMemberLoginKey(normalizeMemberUsername(oldUsername), oldPin)
+                ).distinct()
+                oldKeys.forEach { oldKey ->
+                    runCatching { db.collection("memberLogins").document(oldKey).delete().await() }
+                }
             }
             docRef.delete().await()
             Result.success(Unit)
@@ -634,12 +811,15 @@ class BaristamaRepository(
         if (uid.isNotBlank() && !savedMemberId.isNullOrBlank()) {
             runCatching {
                 val staffDocs = userDoc(uid).collection("staffAccounts").get().await()
-                val targetName = member.fullName.trim()
+                val targetName = member.fullName.trim().replace(Regex("\\s+"), " ")
+                val targetNia = member.nia.trim()
                 staffDocs.documents.forEach { doc ->
                     val acc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
+                    val accName = acc.fullName.trim().replace(Regex("\\s+"), " ")
+                    val accUser = normalizeMemberUsername(acc.username)
                     if (acc.appRole == AppRole.ANGGOTA &&
                         acc.linkedMemberId.isBlank() &&
-                        acc.fullName.trim().equals(targetName, ignoreCase = true)
+                        (accName.equals(targetName, ignoreCase = true) || accUser.equals(targetNia, ignoreCase = true))
                     ) {
                         val updatedAcc = acc.copy(linkedMemberId = savedMemberId)
                         doc.reference.update(

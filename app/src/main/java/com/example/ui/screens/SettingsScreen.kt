@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -435,6 +436,16 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            OutlinedButton(
+                                onClick = { viewModel.syncMemberLoginsNow() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("sync_member_logins_button")
+                            ) {
+                                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sinkronkan Semua Akun Login ke Server")
+                            }
                         }
                     }
                 }
@@ -614,6 +625,7 @@ fun SettingsScreen(
         StaffAccountDialog(
             initial = editingAccount,
             members = members,
+            existingAccounts = staffList,
             onDismiss = { showAccountDialog = false },
             onSave = { account ->
                 viewModel.saveStaffAccount(account)
@@ -1130,15 +1142,26 @@ private fun ToggleConfigRow(
 fun StaffAccountDialog(
     initial: StaffAccount?,
     members: List<ScoutMember>,
+    existingAccounts: List<StaffAccount> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (StaffAccount) -> Unit
 ) {
-    var username by remember { mutableStateOf(initial?.username ?: "") }
+    var username by remember {
+        mutableStateOf((initial?.username ?: "").trim().filterNot { it.isWhitespace() }.removePrefix("@"))
+    }
     var fullName by remember { mutableStateOf(initial?.fullName ?: "") }
     var pinCode by remember { mutableStateOf(initial?.pinCode ?: "") }
     var roleName by remember { mutableStateOf(initial?.appRole?.name ?: AppRole.ANGGOTA.name) }
     var linkedMemberId by remember { mutableStateOf(initial?.linkedMemberId ?: "") }
     var active by remember { mutableStateOf(initial?.active ?: true) }
+
+    val cleanUsername = username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
+    val cleanPin = pinCode.trim().filter { it.isLetterOrDigit() }
+    val isDuplicateUsername = cleanUsername.length >= 2 && existingAccounts.any { acc ->
+        acc.id != initial?.id &&
+            acc.username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
+                .equals(cleanUsername, ignoreCase = true)
+    }
 
     val memberOptions = listOf("Tidak Terhubung") + members.map { "${it.fullName} (${it.nia})" }
     val selectedMemberLabel = members.firstOrNull { it.id == linkedMemberId }
@@ -1164,8 +1187,23 @@ fun StaffAccountDialog(
                 )
                 OutlinedTextField(
                     value = username,
-                    onValueChange = { username = it.filter { ch -> !ch.isWhitespace() } },
-                    label = { Text("Username (tanpa spasi)") },
+                    onValueChange = { username = it.filter { ch -> !ch.isWhitespace() && ch != '@' } },
+                    label = { Text("Username (tanpa spasi & @)") },
+                    supportingText = {
+                        Text(
+                            if (isDuplicateUsername) {
+                                "Username \"$cleanUsername\" sudah digunakan akun lain."
+                            } else {
+                                "Siswa mengetik username ini tanpa tanda @."
+                            },
+                            color = if (isDuplicateUsername) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    },
+                    isError = isDuplicateUsername,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1173,6 +1211,7 @@ fun StaffAccountDialog(
                     value = pinCode,
                     onValueChange = { pinCode = it.filter { ch -> ch.isLetterOrDigit() } },
                     label = { Text("PIN Login (minimal 4 karakter)") },
+                    supportingText = { Text("Boleh angka atau huruf tanpa spasi.") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1198,9 +1237,22 @@ fun StaffAccountDialog(
                                         fullName = matched.fullName
                                     }
                                     if (username.isBlank()) {
-                                        username = matched.fullName.lowercase()
+                                        val base = matched.fullName.lowercase()
                                             .filter { it.isLetterOrDigit() }
                                             .take(12)
+                                        val usedSet = existingAccounts
+                                            .filter { it.id != initial?.id }
+                                            .map {
+                                                it.username.trim().filterNot { ch -> ch.isWhitespace() }
+                                                    .removePrefix("@").lowercase()
+                                            }
+                                            .toSet()
+                                        username = if (base !in usedSet) {
+                                            base
+                                        } else {
+                                            val suffix = matched.nia.filter { it.isLetterOrDigit() }.takeLast(3)
+                                            "${base.take(9)}$suffix"
+                                        }
                                     }
                                 }
                             }
@@ -1222,16 +1274,19 @@ fun StaffAccountDialog(
                 onClick = {
                     onSave(
                         (initial ?: StaffAccount()).copy(
-                            username = username.trim(),
+                            username = cleanUsername,
                             fullName = fullName.trim(),
-                            pinCode = pinCode.trim(),
+                            pinCode = cleanPin,
                             role = roleName,
                             linkedMemberId = linkedMemberId,
                             active = active
                         )
                     )
                 },
-                enabled = username.trim().length >= 2 && fullName.trim().length >= 2 && pinCode.trim().length >= 4
+                enabled = !isDuplicateUsername &&
+                    cleanUsername.length >= 2 &&
+                    fullName.trim().length >= 2 &&
+                    cleanPin.length >= 4
             ) {
                 Text("Simpan")
             }
