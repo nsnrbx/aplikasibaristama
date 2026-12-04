@@ -1,14 +1,21 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,8 +32,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
@@ -62,11 +71,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
@@ -79,6 +91,7 @@ import com.example.ui.components.CategoryTabsEditorDialog
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.ScoutSymbolIllustration
 import com.example.ui.components.SectionHeader
@@ -136,6 +149,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     var pendingDeleteRankEntry by remember { mutableStateOf<RankedQuizEntry?>(null) }
     var showClearLeaderboardConfirm by remember { mutableStateOf(false) }
     var pendingDeleteQuestion by remember { mutableStateOf<QuizQuestion?>(null) }
+    var zoomedStimulusModel by remember { mutableStateOf<Any?>(null) }
 
     val questionCountsByCategory = remember(allQuestions, quizCategories) {
         quizCategories.associateWith { cat ->
@@ -598,6 +612,19 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                     }
                                                 }
                                             }
+                                            val qPhotoModel = remember(q.photoUri) { decodePhotoModel(q.photoUri) }
+                                            if (qPhotoModel != null) {
+                                                AsyncImage(
+                                                    model = qPhotoModel,
+                                                    contentDescription = "Foto stimulus soal",
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(16f / 9f)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .clickable { zoomedStimulusModel = qPhotoModel },
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                            }
                                             Text(q.prompt, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                             Text(
                                                 text = "Jawaban: ${q.correctAnswer}",
@@ -683,6 +710,24 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                 style = MaterialTheme.typography.labelSmall,
                                 color = primaryColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        val stimulusPhotoModel = remember(q.id, q.photoUri) { decodePhotoModel(q.photoUri) }
+                        if (stimulusPhotoModel != null) {
+                            AsyncImage(
+                                model = stimulusPhotoModel,
+                                contentDescription = "Gambar stimulus soal kuis",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { zoomedStimulusModel = stimulusPhotoModel },
+                                contentScale = ContentScale.Crop
+                            )
+                            Text(
+                                text = "Ketuk gambar untuk memperbesar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         if (q.symbolHint.isNotBlank()) {
@@ -821,6 +866,18 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                         border = BorderStroke(1.dp, if (isRight) StatusHadir else StatusAlpa)
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val reviewPhotoModel = remember(q.id, q.photoUri) { decodePhotoModel(q.photoUri) }
+                            if (reviewPhotoModel != null) {
+                                AsyncImage(
+                                    model = reviewPhotoModel,
+                                    contentDescription = "Foto stimulus pembahasan soal",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
                             Text("${idx + 1}. ${q.prompt}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text("Jawaban Anda: ${ans.ifBlank { "(Kosong)" }}", color = if (isRight) StatusHadir else StatusAlpa, style = MaterialTheme.typography.bodySmall)
                             Text("Jawaban Benar: ${q.correctAnswer}", color = StatusHadir, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
@@ -911,6 +968,39 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                 pendingDeleteQuestion = null
             }
         )
+    }
+
+    zoomedStimulusModel?.let { model ->
+        Dialog(
+            onDismissRequest = { zoomedStimulusModel = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { zoomedStimulusModel = null }
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = "Perbesar gambar stimulus soal",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                    IconButton(
+                        onClick = { zoomedStimulusModel = null },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Tutup pratinjau", tint = Color.White)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1055,6 +1145,17 @@ private fun QuizQuestionFormDialog(
     var correctAnswer by remember { mutableStateOf(initial?.correctAnswer ?: "") }
     var explanation by remember { mutableStateOf(initial?.explanation ?: "") }
     var symbolHint by remember { mutableStateOf(initial?.symbolHint ?: "") }
+    var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
+    var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
+    var confirmDeletePhoto by remember { mutableStateOf(false) }
+
+    val stimulusPhotoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingCropUri = uri
+        }
+    }
 
     val cleanOptions = listOf(optA, optB, optC, optD).map { it.trim() }.filter { it.isNotBlank() }
 
@@ -1079,6 +1180,56 @@ private fun QuizQuestionFormDialog(
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Foto Stimulus Soal (Opsional)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val previewModel = remember(photoUri) { decodePhotoModel(photoUri) }
+                        if (previewModel != null) {
+                            AsyncImage(
+                                model = previewModel,
+                                contentDescription = "Pratinjau foto stimulus soal",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = {
+                                    stimulusPhotoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pick_quiz_photo_button")
+                            ) {
+                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (photoUri.isBlank()) "Tambah Foto" else "Ganti Foto")
+                            }
+                            if (photoUri.isNotBlank()) {
+                                TextButton(onClick = { confirmDeletePhoto = true }) {
+                                    Text("Hapus", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (questionType == "Pilihan Ganda") {
                     OutlinedTextField(value = optA, onValueChange = { optA = it }, label = { Text("Pilihan A") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = optB, onValueChange = { optB = it }, label = { Text("Pilihan B") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1133,7 +1284,8 @@ private fun QuizQuestionFormDialog(
                             options = finalOptions,
                             correctAnswer = finalAnswer,
                             explanation = explanation.trim().ifBlank { "Jawaban benar: $finalAnswer" },
-                            symbolHint = symbolHint.trim()
+                            symbolHint = symbolHint.trim(),
+                            photoUri = photoUri
                         )
                     )
                 },
@@ -1146,4 +1298,29 @@ private fun QuizQuestionFormDialog(
             TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
+
+    pendingCropUri?.let { uri ->
+        PhotoCropResizeDialog(
+            sourceModel = uri,
+            title = "Atur Foto Stimulus Soal (16:9)",
+            maxBase64Chars = 220_000,
+            aspectRatio = 16f / 9f,
+            onDismiss = { pendingCropUri = null },
+            onApply = { croppedUri ->
+                photoUri = croppedUri
+                pendingCropUri = null
+            }
+        )
+    }
+
+    if (confirmDeletePhoto) {
+        DeleteConfirmDialog(
+            message = "Hapus foto stimulus pada soal ini?",
+            onDismiss = { confirmDeletePhoto = false },
+            onConfirm = {
+                photoUri = ""
+                confirmDeletePhoto = false
+            }
+        )
+    }
 }

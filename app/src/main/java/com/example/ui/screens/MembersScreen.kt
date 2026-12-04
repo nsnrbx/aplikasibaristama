@@ -66,6 +66,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -564,17 +565,36 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                                val statusLabel = if (acc.active) "Aktif" else "Nonaktif"
                                                 Text(
-                                                    text = linked?.let { "NIA ${it.nia} • ${it.regu}" }
-                                                        ?: if (acc.active) "Status: Aktif" else "Status: Nonaktif",
+                                                    text = linked?.let { "NIA ${it.nia} • ${it.regu} • $statusLabel" }
+                                                        ?: "Status: $statusLabel",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = if (acc.active) StatusHadir else MaterialTheme.colorScheme.error,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                             Spacer(Modifier.width(8.dp))
-                                            RoleBadgePill(acc.appRole)
+                                            Column(
+                                                horizontalAlignment = Alignment.End,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                RoleBadgePill(acc.appRole)
+                                                Surface(
+                                                    color = if (acc.active) StatusHadir.copy(alpha = 0.14f) else MaterialTheme.colorScheme.errorContainer,
+                                                    shape = RoundedCornerShape(999.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (acc.active) "Aktif" else "Nonaktif",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (acc.active) StatusHadir else MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (isAdmin) {
                                             HorizontalDivider(
@@ -583,28 +603,46 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                             )
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.End,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                TextButton(
-                                                    onClick = {
-                                                        accountDialogSeed = acc
-                                                        showAccountDialog = true
-                                                    },
-                                                    modifier = Modifier.heightIn(min = 40.dp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("Edit Akun", style = MaterialTheme.typography.labelMedium)
+                                                    Switch(
+                                                        checked = acc.active,
+                                                        onCheckedChange = { viewModel.toggleStaffAccountActive(acc) },
+                                                        modifier = Modifier.testTag("toggle_staff_active_${acc.id}")
+                                                    )
+                                                    Text(
+                                                        text = if (acc.active) "Izinkan Login" else "Nonaktif",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (acc.active) StatusHadir else MaterialTheme.colorScheme.error
+                                                    )
                                                 }
-                                                TextButton(
-                                                    onClick = { pendingDeleteStaff = acc },
-                                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                                    modifier = Modifier.heightIn(min = 40.dp)
-                                                ) {
-                                                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("Hapus", style = MaterialTheme.typography.labelMedium)
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            accountDialogSeed = acc
+                                                            showAccountDialog = true
+                                                        },
+                                                        modifier = Modifier.heightIn(min = 40.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Edit", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                    TextButton(
+                                                        onClick = { pendingDeleteStaff = acc },
+                                                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                        modifier = Modifier.heightIn(min = 40.dp)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Hapus", style = MaterialTheme.typography.labelMedium)
+                                                    }
                                                 }
                                             }
                                         }

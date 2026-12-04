@@ -394,6 +394,32 @@ class BaristamaViewModel(
         }
     }
 
+    fun toggleStaffAccountActive(account: StaffAccount) {
+        val toggled = account.copy(active = !account.active)
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin yang terhubung ke akun Google."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.saveStaffAccount(toggled)
+                    .onSuccess {
+                        _feedbackMessage.value = if (toggled.active) {
+                            "Akun @${toggled.username} diaktifkan & siap login!"
+                        } else {
+                            "Akun @${toggled.username} dinonaktifkan."
+                        }
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal mengubah status akun."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun deleteStaffAccount(id: String) {
         updatePortalSnapshot { snap ->
             snap.copy(staffAccounts = snap.staffAccounts.filterNot { it.id == id })

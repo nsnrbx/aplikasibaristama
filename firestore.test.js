@@ -848,5 +848,28 @@ test("PDF learning materials, pdfChunks, trophyCount, and 7 custom appConfig ima
       updatedAt: past,
     })
   );
+
+  await assertSucceeds(
+    base.collection("quizQuestions").doc("q_photo").set({
+      userId: ALICE_UID,
+      category: "Pengetahuan kepramukaan",
+      questionType: "Pilihan Ganda",
+      prompt: "Perhatikan foto simpul di bawah ini!",
+      options: ["Simpul Mati", "Simpul Pangkal", "Simpul Jangkar"],
+      correctAnswer: "Simpul Mati",
+      explanation: "Digunakan untuk menyambung dua tali sama besar.",
+      photoUri: "data:image/webp;base64,AAAA",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    base.collection("quizQuestions").doc("q_photo").update({
+      photoUri: "",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
 });
+
 

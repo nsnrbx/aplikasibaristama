@@ -320,6 +320,7 @@ data class QuizQuestion(
     val correctAnswer: String = "",
     val explanation: String = "",
     val symbolHint: String = "",
+    val photoUri: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -332,6 +333,7 @@ data class QuizQuestion(
         put("correctAnswer", correctAnswer.trim())
         put("explanation", explanation.trim().ifBlank { "Jawaban benar: ${correctAnswer.trim()}" })
         if (symbolHint.isNotBlank()) put("symbolHint", symbolHint.trim())
+        if (photoUri.isNotBlank()) put("photoUri", photoUri.trim())
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -344,6 +346,7 @@ data class QuizQuestion(
         put("correctAnswer", correctAnswer.trim())
         put("explanation", explanation.trim().ifBlank { "Jawaban benar: ${correctAnswer.trim()}" })
         if (symbolHint.isNotBlank()) put("symbolHint", symbolHint.trim())
+        put("photoUri", photoUri.trim())
         put("updatedAt", FieldValue.serverTimestamp())
     }
 }

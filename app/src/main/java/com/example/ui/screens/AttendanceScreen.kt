@@ -22,20 +22,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,6 +56,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -130,6 +136,8 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
     var topic by remember(appConfig.appName) { mutableStateOf("Latihan Rutin ${appConfig.appName}") }
     var reguFilter by remember { mutableStateOf("Semua") }
     var classFilter by remember { mutableStateOf("Semua") }
+    var memberSearchQuery by remember { mutableStateOf("") }
+    var showQuickManualDialog by remember { mutableStateOf(false) }
     var qrSessionForDialog by remember { mutableStateOf<AttendanceSession?>(null) }
     var pendingDeleteSession by remember { mutableStateOf<AttendanceSession?>(null) }
 
@@ -145,16 +153,16 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    // Sinkronisasi otomatis presensi masuk dari Scan QR siswa ke form & monitor Admin
-    LaunchedEffect(allRecords, editingSessionId, date) {
+    // Sinkronisasi otomatis presensi masuk dari Scan QR siswa maupun sesi tersimpan di tanggal terpilih
+    LaunchedEffect(allRecords, editingSessionId, date, sessions) {
         val targetDate = DateUtils.formatDdMmYyyy(date)
-        val matchingRecords = if (editingSessionId.isNotBlank()) {
-            allRecords.filter { it.sessionId == editingSessionId }
+        val matchedSessionId = editingSessionId.ifBlank {
+            sessions.firstOrNull { DateUtils.formatDdMmYyyy(it.date) == targetDate }?.id.orEmpty()
+        }
+        val matchingRecords = if (matchedSessionId.isNotBlank()) {
+            allRecords.filter { it.sessionId == matchedSessionId }
         } else {
-            allRecords.filter {
-                DateUtils.formatDdMmYyyy(it.date) == targetDate &&
-                    it.note.contains("Scan QR", ignoreCase = true)
-            }
+            allRecords.filter { DateUtils.formatDdMmYyyy(it.date) == targetDate }
         }
         matchingRecords.forEach { rec ->
             draftStatuses[rec.memberId] = rec.attendanceStatus
@@ -180,11 +188,27 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    val liveQrRecords = remember(allRecords, editingSessionId, date) {
+    val visibleMembers = remember(filteredMembers, memberSearchQuery) {
+        val q = memberSearchQuery.trim()
+        if (q.isBlank()) {
+            filteredMembers
+        } else {
+            filteredMembers.filter { m ->
+                m.fullName.contains(q, ignoreCase = true) ||
+                    m.nia.contains(q, ignoreCase = true) ||
+                    m.regu.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val liveQrRecords = remember(allRecords, editingSessionId, date, sessions) {
         val targetDate = DateUtils.formatDdMmYyyy(date)
+        val matchedSessionId = editingSessionId.ifBlank {
+            sessions.firstOrNull { DateUtils.formatDdMmYyyy(it.date) == targetDate }?.id.orEmpty()
+        }
         allRecords.filter { rec ->
-            val matchSession = if (editingSessionId.isNotBlank()) {
-                rec.sessionId == editingSessionId
+            val matchSession = if (matchedSessionId.isNotBlank()) {
+                rec.sessionId == matchedSessionId
             } else {
                 DateUtils.formatDdMmYyyy(rec.date) == targetDate
             }
@@ -324,6 +348,15 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                FilledTonalButton(
+                                    onClick = { showQuickManualDialog = true },
+                                    enabled = members.isNotEmpty() && topic.trim().length >= 2,
+                                    modifier = Modifier.testTag("open_manual_attendance_dialog_button")
+                                ) {
+                                    Icon(Icons.Rounded.HowToReg, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Input Manual Cepat")
+                                }
                                 Button(
                                     onClick = {
                                         val normalizedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
@@ -392,7 +425,8 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         val formattedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
                                         date = formattedDate
                                         val effectiveSessionId = editingSessionId.ifBlank {
-                                            liveQrRecords.firstOrNull()?.sessionId.orEmpty()
+                                            sessions.firstOrNull { DateUtils.formatDdMmYyyy(it.date) == formattedDate }?.id
+                                                ?: liveQrRecords.firstOrNull()?.sessionId.orEmpty()
                                         }
                                         val session = AttendanceSession(
                                             id = effectiveSessionId,
@@ -424,7 +458,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 ) {
                                     Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Simpan Absensi")
+                                    Text("Simpan Presensi Manual")
                                 }
                                 OutlinedButton(
                                     onClick = { exportPdfLauncher.launch("Rekap_Absensi_${DateUtils.formatDdMmYyyy(date)}.pdf") },
@@ -477,7 +511,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Mode Default: HADIR • Sinkron real-time",
+                                        text = "Mode Manual & Scan QR • Sinkron real-time",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -562,7 +596,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                             color = primaryColor
                                         )
                                         Text(
-                                            text = "Scan QR",
+                                            text = "Tercatat Hadir",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -572,7 +606,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
 
                             if (liveQrRecords.isEmpty()) {
                                 Text(
-                                    text = "Belum ada presensi QR yang masuk untuk sesi ini. Klik 'QR Absensi (Cetak)' lalu tempelkan QR untuk dipindai siswa.",
+                                    text = "Admin dapat langsung mencatat presensi secara manual via 'Input Manual Cepat' atau daftar anggota di bawah, maupun lewat 'QR Absensi (Cetak)'.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -608,16 +642,43 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                     }
                 }
 
-                if (filteredMembers.isEmpty()) {
+                if (filteredMembers.isNotEmpty()) {
+                    item {
+                        OutlinedTextField(
+                            value = memberSearchQuery,
+                            onValueChange = { memberSearchQuery = it },
+                            label = { Text("Cari Anggota untuk Presensi Manual") },
+                            placeholder = { Text("Ketik nama, NIA, atau regu...") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (memberSearchQuery.isNotBlank()) {
+                                    IconButton(onClick = { memberSearchQuery = "" }) {
+                                        Icon(Icons.Rounded.Clear, contentDescription = "Hapus pencarian")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("attendance_member_search_input")
+                        )
+                    }
+                }
+
+                if (visibleMembers.isEmpty()) {
                     item {
                         EmptyStatePanel(
                             icon = Icons.Rounded.FactCheck,
-                            title = "Belum ada anggota aktif",
-                            subtitle = "Tambahkan anggota di menu Data Anggota terlebih dahulu untuk mulai mencatat absensi."
+                            title = if (filteredMembers.isEmpty()) "Belum ada anggota aktif" else "Anggota tidak ditemukan",
+                            subtitle = if (filteredMembers.isEmpty()) {
+                                "Tambahkan anggota di menu Data Anggota terlebih dahulu untuk mulai mencatat absensi."
+                            } else {
+                                "Ubah kata kunci pencarian atau filter regu/kelas."
+                            }
                         )
                     }
                 } else {
-                    items(filteredMembers, key = { it.id }) { member ->
+                    items(visibleMembers, key = { it.id }) { member ->
                         val status = draftStatuses[member.id] ?: AttendanceStatus.HADIR
                         val note = draftNotes[member.id].orEmpty()
                         Card(
@@ -787,6 +848,180 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                 exportQrPosterPdfLauncher.launch("QR_Presensi_${DateUtils.formatDdMmYyyy(ses.date)}.pdf")
             },
             onDismiss = { qrSessionForDialog = null }
+        )
+    }
+
+    if (showQuickManualDialog) {
+        var quickQuery by remember { mutableStateOf("") }
+        var selectedMemberId by remember { mutableStateOf(visibleMembers.firstOrNull()?.id ?: members.firstOrNull()?.id.orEmpty()) }
+        var selectedStatus by remember(selectedMemberId) {
+            mutableStateOf(draftStatuses[selectedMemberId] ?: AttendanceStatus.HADIR)
+        }
+        var quickNote by remember(selectedMemberId) {
+            mutableStateOf(draftNotes[selectedMemberId].orEmpty())
+        }
+        val quickCandidates = remember(members, quickQuery) {
+            val q = quickQuery.trim()
+            if (q.isBlank()) members
+            else members.filter {
+                it.fullName.contains(q, ignoreCase = true) || it.nia.contains(q, ignoreCase = true)
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showQuickManualDialog = false },
+            title = { Text("Input Presensi Manual (By System)") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Catat kehadiran siswa secara langsung tanpa perlu scan QR. Hasil presensi langsung tersimpan ke sistem & laporan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = quickQuery,
+                        onValueChange = { quickQuery = it },
+                        label = { Text("Cari Nama / NIA Siswa") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        quickCandidates.take(6).forEach { candidate ->
+                            val isSelected = candidate.id == selectedMemberId
+                            Card(
+                                onClick = {
+                                    selectedMemberId = candidate.id
+                                    selectedStatus = draftStatuses[candidate.id] ?: AttendanceStatus.HADIR
+                                    quickNote = draftNotes[candidate.id].orEmpty()
+                                },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelected) primaryColor.copy(alpha = 0.12f)
+                                    else MaterialTheme.colorScheme.surfaceContainerLow
+                                ),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 0.75.dp,
+                                    color = if (isSelected) primaryColor else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = candidate.fullName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${candidate.nia} • ${candidate.className} • ${candidate.regu}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    AttendanceStatusPill(draftStatuses[candidate.id] ?: AttendanceStatus.HADIR)
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Text("Pilih Status Kehadiran:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AttendanceStatus.entries.forEach { st ->
+                            val stColor = when (st) {
+                                AttendanceStatus.HADIR -> StatusHadir
+                                AttendanceStatus.IZIN -> StatusIzin
+                                AttendanceStatus.SAKIT -> StatusSakit
+                                AttendanceStatus.ALPA -> StatusAlpa
+                            }
+                            FilterChip(
+                                selected = selectedStatus == st,
+                                onClick = { selectedStatus = st },
+                                label = { Text(st.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = stColor.copy(alpha = 0.18f),
+                                    selectedLabelColor = stColor
+                                )
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = quickNote,
+                        onValueChange = { quickNote = it },
+                        label = { Text("Keterangan Manual (Opsional)") },
+                        placeholder = { Text("Contoh: Hadir dicatat manual oleh Pembina") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val targetMember = members.firstOrNull { it.id == selectedMemberId } ?: return@Button
+                        val formattedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
+                        date = formattedDate
+                        val resolvedNote = quickNote.trim().ifBlank {
+                            if (selectedStatus == AttendanceStatus.HADIR) "Input Manual Admin (${viewModel.activePortalName.value})"
+                            else ""
+                        }
+                        draftStatuses[targetMember.id] = selectedStatus
+                        draftNotes[targetMember.id] = resolvedNote
+
+                        val effectiveSessionId = editingSessionId.ifBlank {
+                            sessions.firstOrNull { DateUtils.formatDdMmYyyy(it.date) == formattedDate }?.id
+                                ?: liveQrRecords.firstOrNull()?.sessionId.orEmpty()
+                        }
+                        val session = AttendanceSession(
+                            id = effectiveSessionId,
+                            date = formattedDate,
+                            topic = topic.trim().ifBlank { "Latihan Rutin ${appConfig.appName}" },
+                            reguFilter = reguFilter,
+                            classFilter = classFilter,
+                            createdBy = viewModel.activePortalName.value
+                        )
+                        val memberListToSave = filteredMembers.ifEmpty { listOf(targetMember) }
+                        val records = memberListToSave.map { m ->
+                            val st = if (m.id == targetMember.id) selectedStatus else (draftStatuses[m.id] ?: AttendanceStatus.HADIR)
+                            val nt = if (m.id == targetMember.id) resolvedNote else draftNotes[m.id].orEmpty()
+                            val existingId = if (effectiveSessionId.isNotBlank()) "${effectiveSessionId}_${m.id}" else ""
+                            AttendanceRecord(
+                                id = existingId,
+                                sessionId = effectiveSessionId,
+                                memberId = m.id,
+                                date = formattedDate,
+                                status = st.name,
+                                note = nt
+                            )
+                        }
+                        viewModel.saveAttendanceSession(session, records)
+                        showQuickManualDialog = false
+                    },
+                    enabled = selectedMemberId.isNotBlank() && topic.trim().length >= 2,
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Simpan ke Sistem")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickManualDialog = false }) {
+                    Text("Batal")
+                }
+            }
         )
     }
 

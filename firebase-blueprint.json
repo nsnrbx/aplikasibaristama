@@ -150,6 +150,7 @@
         "correctAnswer": { "type": "string" },
         "explanation": { "type": "string" },
         "symbolHint": { "type": "string" },
+        "photoUri": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

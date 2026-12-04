@@ -184,6 +184,7 @@ service cloud.firestore {
              isReqStr(data, 'correctAnswer', 1, 200) &&
              isReqStr(data, 'explanation', 1, 1000) &&
              isOptStr(data, 'symbolHint', 200) &&
+             isOptStr(data, 'photoUri', 350000) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -495,12 +496,12 @@ service cloud.firestore {
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'category', 'questionType', 'prompt', 'options', 'correctAnswer', 'explanation', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'category', 'questionType', 'prompt', 'options', 'correctAnswer', 'explanation', 'symbolHint', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'category', 'questionType', 'prompt', 'options', 'correctAnswer', 'explanation', 'symbolHint', 'photoUri', 'createdAt', 'updatedAt']) &&
                          isValidQuizQuestion(incoming(), userId);
         allow update: if isValidId(userId) && isValidId(questionId) && isValidQuizQuestion(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['category', 'questionType', 'prompt', 'options', 'correctAnswer', 'explanation', 'symbolHint', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['category', 'questionType', 'prompt', 'options', 'correctAnswer', 'explanation', 'symbolHint', 'photoUri', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(questionId) && (isOwner(userId) || isAdmin());
       }
 

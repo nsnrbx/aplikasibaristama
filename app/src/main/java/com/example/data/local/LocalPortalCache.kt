@@ -179,6 +179,7 @@ class LocalPortalCache(context: Context) {
                             put("correctAnswer", q.correctAnswer)
                             put("explanation", q.explanation)
                             put("symbolHint", q.symbolHint)
+                            put("photoUri", q.photoUri)
                         })
                     }
                 })
@@ -544,7 +545,8 @@ private fun JSONArray?.toQuestionList(): List<QuizQuestion> {
             options = optList,
             correctAnswer = o.optString("correctAnswer"),
             explanation = o.optString("explanation"),
-            symbolHint = o.optString("symbolHint")
+            symbolHint = o.optString("symbolHint"),
+            photoUri = o.optString("photoUri")
         )
     }
 }

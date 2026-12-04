@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -33,7 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -251,6 +253,17 @@ fun NetworkStatusBanner(
         label = "net_dot_alpha"
     )
 
+    val syncSpinTransition = rememberInfiniteTransition(label = "net_sync_spin")
+    val syncRotation by syncSpinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "net_sync_rotation"
+    )
+
     val titleText = when (status.quality) {
         NetworkQuality.ONLINE -> buildString {
             append("Online • Terhubung ke Internet")
@@ -261,10 +274,8 @@ fun NetworkStatusBanner(
     }
 
     val subtitleText = when (status.quality) {
-        NetworkQuality.ONLINE -> status.latencyMs?.let { "Sinkronisasi cloud aktif • Latensi ${it} ms" }
-            ?: "Sinkronisasi data online berjalan normal"
-        NetworkQuality.LAGGING -> status.latencyMs?.let { "Respons lambat (${it} ms). Pastikan sinyal stabil." }
-            ?: "Sinyal tidak stabil / belum tervalidasi. Tunggu atau periksa jaringan."
+        NetworkQuality.ONLINE -> "Sinkronisasi data cloud aktif secara berkala"
+        NetworkQuality.LAGGING -> "Koneksi melambat • Terus menyinkronkan data ke server"
         NetworkQuality.OFFLINE -> "Aktifkan Wi-Fi / Data Seluler HP agar akun & data Baristama terhubung online."
     }
 
@@ -325,10 +336,12 @@ fun NetworkStatusBanner(
             }
             Spacer(Modifier.width(2.dp))
             Icon(
-                imageVector = Icons.Rounded.Refresh,
-                contentDescription = "Periksa ulang koneksi internet",
+                imageVector = Icons.Rounded.Sync,
+                contentDescription = "Sinkronisasi koneksi internet",
                 tint = fgColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier
+                    .size(19.dp)
+                    .rotate(if (status.quality == NetworkQuality.OFFLINE && !status.isChecking) 0f else syncRotation)
             )
         }
     }

@@ -19,6 +19,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +36,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,11 +55,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -547,9 +551,9 @@ fun LearningCenterScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Lampiran Materi PDF (View-Only & Anti-Screenshot)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Lampiran Materi PDF (Dokumen Bahan Ajar)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Siswa hanya bisa membaca PDF langsung di Baristama, tidak dapat mengunduh maupun mengambil tangkapan layar.",
+                                text = "Unggah berkas PDF materi ajar agar dapat dibaca siswa langsung di dalam aplikasi Baristama.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -772,12 +776,12 @@ private fun SecurePdfViewerDialog(
         val bmp = withContext(Dispatchers.IO) {
             runCatching {
                 renderer.openPage(currentPage).use { page ->
-                    val renderScale = (viewportWidthPx.toFloat() * zoom * 1.15f)
-                        .coerceIn(900f, 2400f)
+                    val renderScale = (viewportWidthPx.toFloat() * zoom * 1.45f)
+                        .coerceIn(1200f, 2800f)
                     val targetW = renderScale.roundToInt()
                     val targetH = (page.height * (targetW.toFloat() / page.width.toFloat()))
                         .roundToInt()
-                        .coerceIn(600, 3400)
+                        .coerceIn(600, 3800)
                     Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { canvasBmp ->
                         canvasBmp.eraseColor(AndroidColor.WHITE)
                         page.render(canvasBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -794,6 +798,7 @@ private fun SecurePdfViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn
         )
     ) {
@@ -805,91 +810,88 @@ private fun SecurePdfViewerDialog(
 
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF181A20)
+            color = Color(0xFF12151C)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top reader bar — precision alignment & anti-screenshot badge
+                // Clean, precise top bar (FLAG_SECURE remains enforced silently)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 3.dp
+                    shadowElevation = 4.dp
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .statusBarsPadding()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Surface(
+                            color = primaryColor.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(40.dp)
                         ) {
-                            Surface(
-                                color = primaryColor.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = primaryColor, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = material.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = primaryColor,
+                                    modifier = Modifier.size(21.dp)
                                 )
-                                Text(
-                                    text = material.pdfFileName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = onDismiss) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Tutup Pembaca PDF")
                             }
                         }
-                        Surface(
-                            color = primaryColor.copy(alpha = 0.1f),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(13.dp), tint = primaryColor)
-                                Spacer(Modifier.width(4.dp))
-                                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(13.dp), tint = primaryColor)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Mode Baca Aman • Anti-Screenshot • Ketuk 2x untuk Zoom",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = primaryColor,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Text(
+                                text = material.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val pageSubtitle = if (pageCount > 0) {
+                                "Halaman ${currentPage + 1} dari $pageCount • ${material.pdfFileName}"
+                            } else {
+                                material.pdfFileName
                             }
+                            Text(
+                                text = pageSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (zoom > 1.05f) {
+                            FilledTonalButton(
+                                onClick = { zoom = 1f },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 36.dp)
+                            ) {
+                                Text("Reset", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Tutup Pembaca PDF")
                         }
                     }
                 }
 
-                // Precision theater document viewport
+                // Precision centered reading viewport with pinch-to-zoom & double-tap zoom
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color(0xFF181A20)),
+                        .background(Color(0xFF12151C)),
                     contentAlignment = Alignment.Center
                 ) {
-                    val basePageWidthDp = (maxWidth - 24.dp).coerceAtLeast(240.dp)
-                    val measuredPx = with(density) { basePageWidthDp.toPx() }.roundToInt().coerceAtLeast(480)
+                    val basePageWidthDp = (maxWidth - 20.dp).coerceAtLeast(240.dp)
+                    val measuredPx = with(density) { basePageWidthDp.toPx() }.roundToInt().coerceAtLeast(540)
                     LaunchedEffect(measuredPx) {
                         viewportWidthPx = measuredPx
                     }
@@ -902,7 +904,7 @@ private fun SecurePdfViewerDialog(
                             ) {
                                 CircularProgressIndicator(color = Color.White)
                                 Text(
-                                    text = "Memuat dokumen PDF dari server...",
+                                    text = "Memuat dokumen PDF...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.85f)
                                 )
@@ -933,19 +935,35 @@ private fun SecurePdfViewerDialog(
                                     .verticalScroll(rememberScrollState())
                                     .horizontalScroll(rememberScrollState())
                                     .pointerInput(material.id) {
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false)
+                                            do {
+                                                val event = awaitPointerEvent()
+                                                if (event.changes.count { it.pressed } >= 2) {
+                                                    val zoomChange = event.calculateZoom()
+                                                    if (zoomChange != 1f) {
+                                                        zoom = (zoom * zoomChange).coerceIn(1f, 2.5f)
+                                                        event.changes.forEach { it.consume() }
+                                                    }
+                                                }
+                                            } while (event.changes.any { it.pressed })
+                                        }
+                                    }
+                                    .pointerInput(material.id, zoom) {
                                         detectTapGestures(
                                             onDoubleTap = {
                                                 zoom = if (zoom > 1.1f) 1f else 1.75f
                                             }
                                         )
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                                    .padding(horizontal = 10.dp, vertical = 14.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Surface(
                                     color = Color.White,
-                                    shape = RoundedCornerShape(6.dp),
-                                    shadowElevation = 10.dp,
+                                    shape = RoundedCornerShape(8.dp),
+                                    shadowElevation = 12.dp,
+                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
                                     modifier = Modifier
                                         .width(basePageWidthDp * zoom)
                                         .aspectRatio(pageAspectRatio)
@@ -962,66 +980,73 @@ private fun SecurePdfViewerDialog(
                     }
                 }
 
-                // Bottom navigation & zoom bar (balanced, crisp alignment)
+                // Balanced bottom page & zoom bar with proper navigation bar inset
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    shadowElevation = 6.dp
+                    shadowElevation = 8.dp
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             IconButton(
                                 onClick = { if (currentPage > 0) currentPage-- },
-                                enabled = currentPage > 0
+                                enabled = currentPage > 0,
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Halaman Sebelumnya")
                             }
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text(
                                     text = if (pageCount > 0) "${currentPage + 1} / $pageCount" else "- / -",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
                             }
                             IconButton(
                                 onClick = { if (currentPage < pageCount - 1) currentPage++ },
-                                enabled = currentPage < pageCount - 1
+                                enabled = currentPage < pageCount - 1,
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Halaman Berikutnya")
                             }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             IconButton(
                                 onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) },
-                                enabled = zoom > 1f
+                                enabled = zoom > 1f,
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Rounded.ZoomOut, contentDescription = "Perkecil")
                             }
                             Text(
                                 text = "${(zoom * 100).roundToInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
                             )
                             IconButton(
                                 onClick = { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
-                                enabled = zoom < 2.5f
+                                enabled = zoom < 2.5f,
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Rounded.ZoomIn, contentDescription = "Perbesar")
                             }
-                        }
-
-                        FilledTonalButton(onClick = onDismiss) {
-                            Text("Tutup")
                         }
                     }
                 }

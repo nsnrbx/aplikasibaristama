@@ -468,35 +468,65 @@ fun SettingsScreen(
                                 staffList.forEachIndexed { idx, acc ->
                                     if (idx > 0) HorizontalDivider()
                                     val linked = members.firstOrNull { it.id == acc.linkedMemberId }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(acc.fullName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                            Text(
-                                                text = "@${acc.username} • PIN: ${acc.pinCode} • ${if (acc.active) "Aktif" else "Nonaktif"}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            if (linked != null) {
+                                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(acc.fullName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                                                 Text(
-                                                    text = "Terhubung: ${linked.nia} (${linked.regu})",
+                                                    text = "@${acc.username} • PIN: ${acc.pinCode}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = if (acc.active) "Status: Aktif (bisa login)" else "Status: Nonaktif (diblokir)",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = primaryColor
+                                                    color = if (acc.active) Color(0xFF16A34A) else MaterialTheme.colorScheme.error,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                if (linked != null) {
+                                                    Text(
+                                                        text = "Terhubung: ${linked.nia} (${linked.regu})",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = primaryColor
+                                                    )
+                                                }
+                                            }
+                                            RoleBadgePill(acc.appRole)
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Switch(
+                                                    checked = acc.active,
+                                                    onCheckedChange = { viewModel.toggleStaffAccountActive(acc) }
+                                                )
+                                                Text(
+                                                    text = if (acc.active) "Aktif" else "Nonaktif",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold
                                                 )
                                             }
-                                        }
-                                        RoleBadgePill(acc.appRole)
-                                        IconButton(onClick = {
-                                            editingAccount = acc
-                                            showAccountDialog = true
-                                        }) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Akun")
-                                        }
-                                        IconButton(onClick = { pendingDeleteStaffAccount = acc }) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "Hapus Akun", tint = MaterialTheme.colorScheme.error)
+                                            Row {
+                                                IconButton(onClick = {
+                                                    editingAccount = acc
+                                                    showAccountDialog = true
+                                                }) {
+                                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit Akun")
+                                                }
+                                                IconButton(onClick = { pendingDeleteStaffAccount = acc }) {
+                                                    Icon(Icons.Rounded.Delete, contentDescription = "Hapus Akun", tint = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
                                         }
                                     }
                                 }
