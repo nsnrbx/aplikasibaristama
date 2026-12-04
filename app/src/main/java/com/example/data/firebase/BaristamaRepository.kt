@@ -905,31 +905,49 @@ class BaristamaRepository(
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/attendanceSessions"
         return try {
             val uid = requireUserId()
-            require(session.topic.trim().length >= 2) { "Materi latihan wajib diisi" }
-            require(session.date.trim().length >= 4) { "Tanggal wajib diisi" }
+            val cleanTopic = session.topic.trim().ifBlank { "Latihan Rutin" }
+            val cleanDate = DateUtils.formatDdMmYyyy(session.date.trim().ifBlank { DateUtils.todayDdMmYyyy() })
+            val normalizedSession = session.copy(topic = cleanTopic, date = cleanDate)
+            require(normalizedSession.topic.length >= 2) { "Materi latihan wajib diisi" }
+            require(normalizedSession.date.length >= 4) { "Tanggal wajib diisi" }
 
-            val sessionRef = if (session.id.isBlank()) {
+            val sessionRef = if (normalizedSession.id.isBlank()) {
                 userDoc(uid).collection("attendanceSessions").document()
             } else {
-                userDoc(uid).collection("attendanceSessions").document(session.id)
+                userDoc(uid).collection("attendanceSessions").document(normalizedSession.id)
             }
             path = sessionRef.path
             val sessionId = sessionRef.id
 
-            if (session.id.isBlank()) {
-                sessionRef.set(session.toCreateMap(uid)).await()
+            val sessionExists = if (normalizedSession.id.isBlank()) {
+                false
             } else {
-                sessionRef.update(session.toUpdateMap()).await()
+                runCatching { sessionRef.get().await().exists() }.getOrDefault(false)
             }
+            if (!sessionExists) {
+                sessionRef.set(normalizedSession.toCreateMap(uid)).await()
+            } else {
+                sessionRef.update(normalizedSession.toUpdateMap()).await()
+            }
+
+            val existingRecordIds = runCatching {
+                userDoc(uid).collection("attendanceRecords")
+                    .whereEqualTo("sessionId", sessionId)
+                    .get()
+                    .await()
+                    .documents
+                    .map { it.id }
+                    .toSet()
+            }.getOrDefault(emptySet())
 
             entries.chunked(300).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { rec ->
                     val recId = rec.id.ifBlank { "${sessionId}_${rec.memberId}" }
                     val recRef = userDoc(uid).collection("attendanceRecords").document(recId)
-                    val fixed = rec.copy(sessionId = sessionId, date = session.date)
-                    if (rec.id.isBlank()) {
-                        batch.set(recRef, fixed.toCreateMap(uid))
+                    val fixed = rec.copy(id = recId, sessionId = sessionId, date = cleanDate)
+                    if (recId in existingRecordIds) {
+                        batch.update(recRef, fixed.toUpdateMap())
                     } else {
                         batch.set(recRef, fixed.toCreateMap(uid))
                     }

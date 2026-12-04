@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -153,16 +155,23 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    // Sinkronisasi otomatis presensi masuk dari Scan QR siswa maupun sesi tersimpan di tanggal terpilih
-    LaunchedEffect(allRecords, editingSessionId, date, sessions) {
+    // Sinkronisasi otomatis presensi masuk (QR atau sesi yang sedang diedit) ke draft
+    LaunchedEffect(allRecords, editingSessionId, date, topic, sessions) {
         val targetDate = DateUtils.formatDdMmYyyy(date)
+        val cleanTopic = topic.trim()
         val matchedSessionId = editingSessionId.ifBlank {
-            sessions.firstOrNull { DateUtils.formatDdMmYyyy(it.date) == targetDate }?.id.orEmpty()
+            sessions.firstOrNull {
+                DateUtils.formatDdMmYyyy(it.date) == targetDate &&
+                    it.topic.equals(cleanTopic, ignoreCase = true)
+            }?.id.orEmpty()
         }
         val matchingRecords = if (matchedSessionId.isNotBlank()) {
             allRecords.filter { it.sessionId == matchedSessionId }
         } else {
-            allRecords.filter { DateUtils.formatDdMmYyyy(it.date) == targetDate }
+            allRecords.filter {
+                DateUtils.formatDdMmYyyy(it.date) == targetDate &&
+                    it.note.contains("Scan QR", ignoreCase = true)
+            }
         }
         matchingRecords.forEach { rec ->
             draftStatuses[rec.memberId] = rec.attendanceStatus
@@ -284,7 +293,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         BaristamaSegmentedTabs(
             tabs = listOf(
                 PillTabItem(
-                    label = if (editingSessionId.isBlank()) "Absensi & Monitor QR" else "Edit Sesi",
+                    label = if (editingSessionId.isBlank()) "Catat Absensi" else "Edit Sesi",
                     icon = Icons.Rounded.FactCheck,
                     testTag = "attendance_entry_tab"
                 ),
@@ -301,6 +310,8 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
 
         if (selectedTab == 0) {
             val hadirCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.HADIR }
+            val izinCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.IZIN }
+            val sakitCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.SAKIT }
             val alpaCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.ALPA }
 
             LazyColumn(
@@ -314,6 +325,34 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (editingSessionId.isBlank()) "Form Absensi Latihan" else "Mengedit Sesi Tersimpan",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (editingSessionId.isBlank()) MaterialTheme.colorScheme.onSurface else primaryColor
+                                )
+                                TextButton(
+                                    onClick = {
+                                        editingSessionId = ""
+                                        filteredMembers.forEach { m ->
+                                            draftStatuses[m.id] = AttendanceStatus.HADIR
+                                            draftNotes[m.id] = ""
+                                        }
+                                        viewModel.showMessage("Form absensi direset ke Hadir")
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.heightIn(min = 36.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                             OutlinedTextField(
                                 value = date,
                                 onValueChange = { date = it },
@@ -345,93 +384,58 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 }
                             }
                             Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 FilledTonalButton(
-                                    onClick = { showQuickManualDialog = true },
-                                    enabled = members.isNotEmpty() && topic.trim().length >= 2,
-                                    modifier = Modifier.testTag("open_manual_attendance_dialog_button")
-                                ) {
-                                    Icon(Icons.Rounded.HowToReg, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Input Manual Cepat")
-                                }
-                                Button(
                                     onClick = {
-                                        val normalizedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
-                                        date = normalizedDate
-                                        val sesDraft = AttendanceSession(
-                                            id = editingSessionId,
-                                            date = normalizedDate,
-                                            topic = topic.trim().ifBlank { "Latihan Rutin ${appConfig.appName}" },
-                                            reguFilter = reguFilter,
-                                            classFilter = classFilter,
-                                            createdBy = viewModel.activePortalName.value
-                                        )
-                                        viewModel.createOrGetAttendanceSessionForQr(sesDraft) { readySession ->
-                                            editingSessionId = readySession.id
-                                            qrSessionForDialog = readySession
-                                        }
+                                        filteredMembers.forEach { m -> draftStatuses[m.id] = AttendanceStatus.HADIR }
+                                        viewModel.showMessage("Semua anggota ditandai Hadir")
                                     },
-                                    enabled = topic.trim().length >= 2,
-                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                    modifier = Modifier.testTag("generate_printable_qr_button")
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("mark_all_present_button")
                                 ) {
-                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("QR Absensi (Cetak)")
+                                    Text("Semua Hadir", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 FilledTonalButton(
                                     onClick = {
                                         filteredMembers.forEach { m -> draftStatuses[m.id] = AttendanceStatus.ALPA }
                                         viewModel.showMessage("Semua anggota diatur ALPA")
                                     },
-                                    modifier = Modifier.testTag("mark_all_alpa_button")
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("mark_all_alpa_button")
                                 ) {
-                                    Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Cancel, contentDescription = null, modifier = Modifier.size(17.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Semua Alpa")
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        filteredMembers.forEach { m -> draftStatuses[m.id] = AttendanceStatus.HADIR }
-                                        viewModel.showMessage("Semua anggota ditandai Hadir")
-                                    },
-                                    modifier = Modifier.testTag("mark_all_present_button")
-                                ) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Semua Hadir")
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        editingSessionId = ""
-                                        filteredMembers.forEach { m ->
-                                            draftStatuses[m.id] = AttendanceStatus.HADIR
-                                            draftNotes[m.id] = ""
-                                        }
-                                        viewModel.showMessage("Form absensi direset ke Hadir")
-                                    }
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Reset")
+                                    Text("Semua Alpa", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Button(
                                     onClick = {
                                         val formattedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
+                                        val cleanTopic = topic.trim().ifBlank { "Latihan Rutin ${appConfig.appName}" }
                                         date = formattedDate
+                                        topic = cleanTopic
                                         val effectiveSessionId = editingSessionId.ifBlank {
-                                            sessions.firstOrNull { DateUtils.formatDdMmYyyy(it.date) == formattedDate }?.id
+                                            sessions.firstOrNull {
+                                                DateUtils.formatDdMmYyyy(it.date) == formattedDate &&
+                                                    it.topic.equals(cleanTopic, ignoreCase = true)
+                                            }?.id
                                                 ?: liveQrRecords.firstOrNull()?.sessionId.orEmpty()
                                         }
                                         val session = AttendanceSession(
                                             id = effectiveSessionId,
                                             date = formattedDate,
-                                            topic = topic,
+                                            topic = cleanTopic,
                                             reguFilter = reguFilter,
                                             classFilter = classFilter,
                                             createdBy = viewModel.activePortalName.value
@@ -458,33 +462,77 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 ) {
                                     Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Simpan Presensi Manual")
+                                    Text("Simpan Absensi", maxLines = 1)
                                 }
                                 OutlinedButton(
                                     onClick = { exportPdfLauncher.launch("Rekap_Absensi_${DateUtils.formatDdMmYyyy(date)}.pdf") },
-                                    enabled = filteredMembers.isNotEmpty()
+                                    enabled = filteredMembers.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp)
                                 ) {
                                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Unduh Rekap PDF")
                                 }
                                 OutlinedButton(
                                     onClick = { exportCsvLauncher.launch("Rekap_Absensi_${DateUtils.formatDdMmYyyy(date)}.csv") },
-                                    enabled = filteredMembers.isNotEmpty()
+                                    enabled = filteredMembers.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp)
                                 ) {
                                     Icon(Icons.Rounded.Download, contentDescription = "Unduh Rekap Excel")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showQuickManualDialog = true },
+                                    enabled = members.isNotEmpty() && topic.trim().length >= 2,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("open_manual_attendance_dialog_button")
+                                ) {
+                                    Icon(Icons.Rounded.HowToReg, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Input Cepat", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val normalizedDate = DateUtils.formatDdMmYyyy(date.ifBlank { DateUtils.todayDdMmYyyy() })
+                                        date = normalizedDate
+                                        val sesDraft = AttendanceSession(
+                                            id = editingSessionId,
+                                            date = normalizedDate,
+                                            topic = topic.trim().ifBlank { "Latihan Rutin ${appConfig.appName}" },
+                                            reguFilter = reguFilter,
+                                            classFilter = classFilter,
+                                            createdBy = viewModel.activePortalName.value
+                                        )
+                                        viewModel.createOrGetAttendanceSessionForQr(sesDraft) { readySession ->
+                                            editingSessionId = readySession.id
+                                            qrSessionForDialog = readySession
+                                        }
+                                    },
+                                    enabled = topic.trim().length >= 2,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("generate_printable_qr_button")
+                                ) {
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("QR Absensi", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
                     }
                 }
 
-                // Monitor Live Presensi Masuk dari Scan QR Siswa
+                // Ringkasan Kehadiran & Pantau Scan QR Masuk
                 item {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = StatusHadirContainer.copy(alpha = 0.42f)),
                         border = BorderStroke(1.dp, StatusHadir.copy(alpha = 0.35f)),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -493,25 +541,22 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 Surface(
                                     color = StatusHadir.copy(alpha = 0.14f),
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.Sensors, contentDescription = null, tint = StatusHadir, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Rounded.Sensors, contentDescription = null, tint = StatusHadir, modifier = Modifier.size(18.dp))
                                     }
                                 }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Pantau Presensi Masuk (Live)",
+                                        text = "Ringkasan Presensi Aktif",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Mode Manual & Scan QR • Sinkron real-time",
+                                        text = "Hadir $hadirCount • Izin $izinCount • Sakit $sakitCount • Alpa $alpaCount",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -524,93 +569,11 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onPrimary,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(0.75.dp, StatusHadir.copy(alpha = 0.35f)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            text = "$hadirCount",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = StatusHadir
-                                        )
-                                        Text(
-                                            text = "Hadir",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(0.75.dp, StatusAlpa.copy(alpha = 0.35f)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            text = "$alpaCount",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = StatusAlpa
-                                        )
-                                        Text(
-                                            text = "Alpa",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(0.75.dp, primaryColor.copy(alpha = 0.3f)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Text(
-                                            text = "${liveQrRecords.size}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = primaryColor
-                                        )
-                                        Text(
-                                            text = "Tercatat Hadir",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (liveQrRecords.isEmpty()) {
-                                Text(
-                                    text = "Admin dapat langsung mencatat presensi secara manual via 'Input Manual Cepat' atau daftar anggota di bawah, maupun lewat 'QR Absensi (Cetak)'.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else {
+                            if (liveQrRecords.isNotEmpty()) {
                                 val memberLookup = members.associateBy { it.id }
                                 FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
@@ -632,7 +595,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                                 color = StatusHadir,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                             )
                                         }
                                     }
@@ -701,7 +664,10 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     }
                                     AttendanceStatusPill(status)
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     AttendanceStatus.entries.forEach { st ->
                                         val stColor = when (st) {
                                             AttendanceStatus.HADIR -> StatusHadir
@@ -709,15 +675,33 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                             AttendanceStatus.SAKIT -> StatusSakit
                                             AttendanceStatus.ALPA -> StatusAlpa
                                         }
-                                        FilterChip(
-                                            selected = status == st,
+                                        val selected = status == st
+                                        Surface(
                                             onClick = { draftStatuses[member.id] = st },
-                                            label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = stColor.copy(alpha = 0.16f),
-                                                selectedLabelColor = stColor
-                                            )
-                                        )
+                                            color = if (selected) stColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(
+                                                width = if (selected) 1.25.dp else 0.75.dp,
+                                                color = if (selected) stColor else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 42.dp)
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = st.label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) stColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 if (status != AttendanceStatus.HADIR || note.isNotBlank()) {

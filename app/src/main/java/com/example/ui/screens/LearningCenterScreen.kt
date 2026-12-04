@@ -33,14 +33,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -770,18 +769,18 @@ private fun SecurePdfViewerDialog(
         }
     }
 
-    LaunchedEffect(rendererState, currentPage, zoom, viewportWidthPx) {
+    LaunchedEffect(rendererState, currentPage, viewportWidthPx) {
         val renderer = rendererState ?: return@LaunchedEffect
         if (currentPage !in 0 until renderer.pageCount) return@LaunchedEffect
         val bmp = withContext(Dispatchers.IO) {
             runCatching {
                 renderer.openPage(currentPage).use { page ->
-                    val renderScale = (viewportWidthPx.toFloat() * zoom * 1.45f)
-                        .coerceIn(1200f, 2800f)
+                    val renderScale = (viewportWidthPx.toFloat() * 2.0f)
+                        .coerceIn(1400f, 2400f)
                     val targetW = renderScale.roundToInt()
                     val targetH = (page.height * (targetW.toFloat() / page.width.toFloat()))
                         .roundToInt()
-                        .coerceIn(600, 3800)
+                        .coerceIn(600, 3400)
                     Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { canvasBmp ->
                         canvasBmp.eraseColor(AndroidColor.WHITE)
                         page.render(canvasBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -798,7 +797,7 @@ private fun SecurePdfViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            decorFitsSystemWindows = true,
             securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn
         )
     ) {
@@ -821,7 +820,6 @@ private fun SecurePdfViewerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -882,7 +880,7 @@ private fun SecurePdfViewerDialog(
                     }
                 }
 
-                // Precision centered reading viewport with pinch-to-zoom & double-tap zoom
+                // Precision centered fit-to-viewport reading canvas with pinch & double-tap zoom
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
@@ -890,8 +888,11 @@ private fun SecurePdfViewerDialog(
                         .background(Color(0xFF12151C)),
                     contentAlignment = Alignment.Center
                 ) {
-                    val basePageWidthDp = (maxWidth - 20.dp).coerceAtLeast(240.dp)
-                    val measuredPx = with(density) { basePageWidthDp.toPx() }.roundToInt().coerceAtLeast(540)
+                    val viewportW = maxWidth
+                    val viewportH = maxHeight
+                    val availW = (viewportW - 24.dp).coerceAtLeast(220.dp)
+                    val availH = (viewportH - 24.dp).coerceAtLeast(220.dp)
+                    val measuredPx = with(density) { availW.toPx() }.roundToInt().coerceAtLeast(540)
                     LaunchedEffect(measuredPx) {
                         viewportWidthPx = measuredPx
                     }
@@ -928,12 +929,18 @@ private fun SecurePdfViewerDialog(
 
                         renderedBitmap != null -> {
                             val bmp = renderedBitmap!!
-                            val pageAspectRatio = (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.45f, 2.2f)
+                            val pageAspectRatio = (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.4f, 2.5f)
+                            val availRatio = availW.value / availH.value
+                            val fitW = if (availRatio > pageAspectRatio) availH * pageAspectRatio else availW
+                            val fitH = fitW / pageAspectRatio
+                            val hScroll = rememberScrollState()
+                            val vScroll = rememberScrollState()
+
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .horizontalScroll(rememberScrollState())
+                                    .horizontalScroll(hScroll, enabled = zoom > 1.02f)
+                                    .verticalScroll(vScroll, enabled = zoom > 1.02f)
                                     .pointerInput(material.id) {
                                         awaitEachGesture {
                                             awaitFirstDown(requireUnconsumed = false)
@@ -956,31 +963,34 @@ private fun SecurePdfViewerDialog(
                                             }
                                         )
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 14.dp),
-                                contentAlignment = Alignment.Center
                             ) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(8.dp),
-                                    shadowElevation = 12.dp,
-                                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
+                                Box(
                                     modifier = Modifier
-                                        .width(basePageWidthDp * zoom)
-                                        .aspectRatio(pageAspectRatio)
+                                        .defaultMinSize(minWidth = viewportW, minHeight = viewportH)
+                                        .padding(12.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = "Halaman ${currentPage + 1} dari $pageCount",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    Surface(
+                                        color = Color.White,
+                                        shape = RoundedCornerShape(8.dp),
+                                        shadowElevation = 10.dp,
+                                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
+                                        modifier = Modifier.size(width = fitW * zoom, height = fitH * zoom)
+                                    ) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = "Halaman ${currentPage + 1} dari $pageCount",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                // Balanced bottom page & zoom bar with proper navigation bar inset
+                // Balanced bottom page & zoom bar
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     shadowElevation = 8.dp
@@ -988,7 +998,6 @@ private fun SecurePdfViewerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically

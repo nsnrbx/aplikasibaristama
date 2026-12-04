@@ -133,14 +133,13 @@ fun BaristamaSegmentedTabs(
                     label = "pill_tab_fg"
                 )
                 Surface(
+                    onClick = { onSelect(index) },
                     color = bgColor,
                     shape = RoundedCornerShape(12.dp),
-                    shadowElevation = if (selected) 3.dp else 0.dp,
+                    shadowElevation = if (selected) 2.dp else 0.dp,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelect(index) }
+                        .heightIn(min = 48.dp)
                         .then(if (tab.testTag.isNotBlank()) Modifier.testTag(tab.testTag) else Modifier)
                 ) {
                     Row(
