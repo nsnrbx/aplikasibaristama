@@ -193,23 +193,23 @@ data class AttendanceSession(
 ) {
     fun toCreateMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
-        put("date", date.trim())
-        put("topic", topic.trim())
-        put("reguFilter", reguFilter.trim().ifBlank { "Semua" })
-        put("classFilter", classFilter.trim().ifBlank { "Semua" })
-        put("notes", notes.trim())
-        put("createdBy", createdBy.trim().ifBlank { "Pembina" })
+        put("date", date.trim().take(30))
+        put("topic", topic.trim().ifBlank { "Latihan Rutin" }.take(160))
+        put("reguFilter", reguFilter.trim().ifBlank { "Semua" }.take(60))
+        put("classFilter", classFilter.trim().ifBlank { "Semua" }.take(40))
+        put("notes", notes.trim().take(500))
+        put("createdBy", createdBy.trim().ifBlank { "Pembina" }.take(120))
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
 
     fun toUpdateMap(): Map<String, Any> = buildMap {
-        put("date", date.trim())
-        put("topic", topic.trim())
-        put("reguFilter", reguFilter.trim().ifBlank { "Semua" })
-        put("classFilter", classFilter.trim().ifBlank { "Semua" })
-        put("notes", notes.trim())
-        put("createdBy", createdBy.trim().ifBlank { "Pembina" })
+        put("date", date.trim().take(30))
+        put("topic", topic.trim().ifBlank { "Latihan Rutin" }.take(160))
+        put("reguFilter", reguFilter.trim().ifBlank { "Semua" }.take(60))
+        put("classFilter", classFilter.trim().ifBlank { "Semua" }.take(40))
+        put("notes", notes.trim().take(500))
+        put("createdBy", createdBy.trim().ifBlank { "Pembina" }.take(120))
         put("updatedAt", FieldValue.serverTimestamp())
     }
 }
@@ -231,21 +231,21 @@ data class AttendanceRecord(
 
     fun toCreateMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
-        put("sessionId", sessionId.trim())
-        put("memberId", memberId.trim())
-        put("date", date.trim())
+        put("sessionId", sessionId.trim().take(128))
+        put("memberId", memberId.trim().take(128))
+        put("date", date.trim().take(30))
         put("status", attendanceStatus.name)
-        put("note", note.trim())
+        put("note", note.trim().take(300))
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
 
     fun toUpdateMap(): Map<String, Any> = buildMap {
-        put("sessionId", sessionId.trim())
-        put("memberId", memberId.trim())
-        put("date", date.trim())
+        put("sessionId", sessionId.trim().take(128))
+        put("memberId", memberId.trim().take(128))
+        put("date", date.trim().take(30))
         put("status", attendanceStatus.name)
-        put("note", note.trim())
+        put("note", note.trim().take(300))
         put("updatedAt", FieldValue.serverTimestamp())
     }
 }

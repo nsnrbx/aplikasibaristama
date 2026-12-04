@@ -39,8 +39,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -67,7 +69,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -797,7 +801,7 @@ private fun SecurePdfViewerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true,
+            decorFitsSystemWindows = false,
             securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn
         )
     ) {
@@ -811,7 +815,11 @@ private fun SecurePdfViewerDialog(
             modifier = Modifier.fillMaxSize(),
             color = Color(0xFF12151C)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+            ) {
                 // Clean, precise top bar (FLAG_SECURE remains enforced silently)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -990,7 +998,7 @@ private fun SecurePdfViewerDialog(
                     }
                 }
 
-                // Balanced bottom page & zoom bar
+                // Compact, balanced bottom page & zoom dock guaranteed to fit within screen width
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     shadowElevation = 8.dp
@@ -998,18 +1006,22 @@ private fun SecurePdfViewerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            IconButton(
+                            FilledTonalIconButton(
                                 onClick = { if (currentPage > 0) currentPage-- },
                                 enabled = currentPage > 0,
-                                modifier = Modifier.size(48.dp)
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = primaryColor.copy(alpha = 0.14f),
+                                    contentColor = primaryColor
+                                ),
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Halaman Sebelumnya")
                             }
@@ -1018,43 +1030,55 @@ private fun SecurePdfViewerDialog(
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text(
-                                    text = if (pageCount > 0) "${currentPage + 1} / $pageCount" else "- / -",
+                                    text = if (pageCount > 0) "${currentPage + 1}/$pageCount" else "-/-",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
-                            IconButton(
+                            FilledTonalIconButton(
                                 onClick = { if (currentPage < pageCount - 1) currentPage++ },
                                 enabled = currentPage < pageCount - 1,
-                                modifier = Modifier.size(48.dp)
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = primaryColor.copy(alpha = 0.14f),
+                                    contentColor = primaryColor
+                                ),
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Halaman Berikutnya")
                             }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            IconButton(
-                                onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) },
-                                enabled = zoom > 1f,
-                                modifier = Modifier.size(48.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
-                                Icon(Icons.Rounded.ZoomOut, contentDescription = "Perkecil")
-                            }
-                            Text(
-                                text = "${(zoom * 100).roundToInt()}%",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            IconButton(
-                                onClick = { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
-                                enabled = zoom < 2.5f,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(Icons.Rounded.ZoomIn, contentDescription = "Perbesar")
+                                IconButton(
+                                    onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) },
+                                    enabled = zoom > 1f,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Perkecil", modifier = Modifier.size(19.dp))
+                                }
+                                Text(
+                                    text = "${(zoom * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                IconButton(
+                                    onClick = { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
+                                    enabled = zoom < 2.5f,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ZoomIn, contentDescription = "Perbesar", modifier = Modifier.size(19.dp))
+                                }
                             }
                         }
                     }

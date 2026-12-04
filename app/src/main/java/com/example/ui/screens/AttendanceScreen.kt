@@ -429,8 +429,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                             sessions.firstOrNull {
                                                 DateUtils.formatDdMmYyyy(it.date) == formattedDate &&
                                                     it.topic.equals(cleanTopic, ignoreCase = true)
-                                            }?.id
-                                                ?: liveQrRecords.firstOrNull()?.sessionId.orEmpty()
+                                            }?.id.orEmpty()
                                         }
                                         val session = AttendanceSession(
                                             id = effectiveSessionId,
@@ -735,12 +734,17 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                     }
                 } else {
                     items(sessions, key = { it.id }) { session ->
-                        val sesRecs = allRecords.filter { it.sessionId == session.id }
+                        val sessionDate = DateUtils.formatDdMmYyyy(session.date)
+                        val sesRecs = allRecords.filter {
+                            it.sessionId == session.id ||
+                                (it.sessionId.isBlank() && DateUtils.formatDdMmYyyy(it.date) == sessionDate)
+                        }
                         val h = sesRecs.count { it.attendanceStatus == AttendanceStatus.HADIR }
                         val iz = sesRecs.count { it.attendanceStatus == AttendanceStatus.IZIN }
                         val sk = sesRecs.count { it.attendanceStatus == AttendanceStatus.SAKIT }
                         val al = sesRecs.count { it.attendanceStatus == AttendanceStatus.ALPA }
-                        val qrCheckIns = sesRecs.filter { it.attendanceStatus == AttendanceStatus.HADIR }
+                        val hadirRecs = sesRecs.filter { it.attendanceStatus == AttendanceStatus.HADIR }
+                        val absentRecs = sesRecs.filter { it.attendanceStatus != AttendanceStatus.HADIR }
 
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -755,7 +759,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(session.topic, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                         Text(
-                                            "${DateUtils.formatDdMmYyyy(session.date)} • Pembina: ${session.createdBy}",
+                                            "$sessionDate • Pembina: ${session.createdBy}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -765,7 +769,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     }
                                     IconButton(onClick = {
                                         editingSessionId = session.id
-                                        date = DateUtils.formatDdMmYyyy(session.date)
+                                        date = sessionDate
                                         topic = session.topic
                                         reguFilter = session.reguFilter
                                         classFilter = session.classFilter
@@ -784,17 +788,32 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 }
                                 HorizontalDivider()
                                 Text(
-                                    text = "Hadir: $h  •  Izin: $iz  •  Sakit: $sk  •  Alpa: $al",
+                                    text = "Hadir: $h  •  Izin: $iz  •  Sakit: $sk  •  Alpa: $al  (Total: ${sesRecs.size})",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = primaryColor,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                if (qrCheckIns.isNotEmpty()) {
+                                if (sesRecs.isEmpty()) {
                                     Text(
-                                        text = "Hadir: ${qrCheckIns.joinToString(", ") { memberLookup[it.memberId]?.fullName ?: it.memberId }}",
+                                        text = "Belum ada rekap siswa tersimpan untuk sesi ini. Ketuk ikon Edit (pensil) lalu tekan Simpan Absensi.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                } else {
+                                    if (hadirRecs.isNotEmpty()) {
+                                        Text(
+                                            text = "Hadir (${hadirRecs.size}): ${hadirRecs.joinToString(", ") { memberLookup[it.memberId]?.fullName ?: it.memberId }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (absentRecs.isNotEmpty()) {
+                                        Text(
+                                            text = "Tidak Hadir (${absentRecs.size}): ${absentRecs.joinToString(", ") { "${memberLookup[it.memberId]?.fullName ?: it.memberId} (${it.attendanceStatus.label})" }}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StatusAlpa
+                                        )
+                                    }
                                 }
                             }
                         }

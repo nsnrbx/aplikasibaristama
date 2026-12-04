@@ -517,8 +517,44 @@ class BaristamaViewModel(
         }
     }
 
-    fun saveAttendanceSession(session: AttendanceSession, records: List<AttendanceRecord>) =
-        runMutation("Absensi latihan disimpan") { repository.saveAttendanceSessionAndRecords(session, records) }
+    fun saveAttendanceSession(session: AttendanceSession, records: List<AttendanceRecord>) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.saveAttendanceSessionAndRecords(session, records)
+                    .onSuccess { savedSessionId ->
+                        val savedSession = session.copy(
+                            id = savedSessionId,
+                            userId = currentUserId,
+                            date = DateUtils.formatDdMmYyyy(session.date)
+                        )
+                        val savedRecords = records.map { rec ->
+                            rec.copy(
+                                id = rec.id.ifBlank { "${savedSessionId}_${rec.memberId}" },
+                                userId = currentUserId,
+                                sessionId = savedSessionId,
+                                date = savedSession.date
+                            )
+                        }
+                        updatePortalSnapshot { snap ->
+                            val updatedSessions = (snap.sessions.filterNot { it.id == savedSessionId } + savedSession)
+                            val updatedRecords = (snap.records.filterNot { it.sessionId == savedSessionId } + savedRecords)
+                            snap.copy(sessions = updatedSessions, records = updatedRecords)
+                        }
+                        _feedbackMessage.value = "Absensi latihan & rekap (${savedRecords.size} anggota) berhasil disimpan!"
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan absensi."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
 
     fun createOrGetAttendanceSessionForQr(
         session: AttendanceSession,

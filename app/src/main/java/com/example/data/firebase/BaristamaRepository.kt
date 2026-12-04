@@ -36,11 +36,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -250,6 +252,23 @@ class BaristamaRepository(
                         clazz,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
+                }
+                .retryWhen { error, attempt ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    val isTransient = firestoreError?.code in setOf(
+                        FirebaseFirestoreException.Code.UNAVAILABLE,
+                        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
+                        FirebaseFirestoreException.Code.ABORTED,
+                        FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
+                    )
+                    if (isTransient && attempt < 5) {
+                        delay(1_500L * (attempt + 1))
+                        true
+                    } else {
+                        false
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -905,8 +924,8 @@ class BaristamaRepository(
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/attendanceSessions"
         return try {
             val uid = requireUserId()
-            val cleanTopic = session.topic.trim().ifBlank { "Latihan Rutin" }
-            val cleanDate = DateUtils.formatDdMmYyyy(session.date.trim().ifBlank { DateUtils.todayDdMmYyyy() })
+            val cleanTopic = session.topic.trim().ifBlank { "Latihan Rutin" }.take(160)
+            val cleanDate = DateUtils.formatDdMmYyyy(session.date.trim().ifBlank { DateUtils.todayDdMmYyyy() }).take(30)
             val normalizedSession = session.copy(topic = cleanTopic, date = cleanDate)
             require(normalizedSession.topic.length >= 2) { "Materi latihan wajib diisi" }
             require(normalizedSession.date.length >= 4) { "Tanggal wajib diisi" }
@@ -919,40 +938,98 @@ class BaristamaRepository(
             path = sessionRef.path
             val sessionId = sessionRef.id
 
+            val validEntries = entries
+                .filter { it.memberId.isNotBlank() }
+                .distinctBy { it.memberId.trim() }
+
             val sessionExists = if (normalizedSession.id.isBlank()) {
                 false
             } else {
-                runCatching { sessionRef.get().await().exists() }.getOrDefault(false)
+                runCatching {
+                    withTimeout(8_000L) { sessionRef.get(Source.SERVER).await() }.exists()
+                }.getOrElse {
+                    runCatching { sessionRef.get().await().exists() }.getOrDefault(false)
+                }
             }
+
             if (!sessionExists) {
-                sessionRef.set(normalizedSession.toCreateMap(uid)).await()
-            } else {
-                sessionRef.update(normalizedSession.toUpdateMap()).await()
-            }
-
-            val existingRecordIds = runCatching {
-                userDoc(uid).collection("attendanceRecords")
-                    .whereEqualTo("sessionId", sessionId)
-                    .get()
-                    .await()
-                    .documents
-                    .map { it.id }
-                    .toSet()
-            }.getOrDefault(emptySet())
-
-            entries.chunked(300).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { rec ->
-                    val recId = rec.id.ifBlank { "${sessionId}_${rec.memberId}" }
+                // Brand-new session: commit session + first batch of records atomically
+                val firstChunk = validEntries.take(250)
+                val remainingChunks = validEntries.drop(250).chunked(250)
+                val firstBatch = db.batch()
+                firstBatch.set(sessionRef, normalizedSession.toCreateMap(uid))
+                firstChunk.forEach { rec ->
+                    val recId = "${sessionId}_${rec.memberId.trim()}"
                     val recRef = userDoc(uid).collection("attendanceRecords").document(recId)
                     val fixed = rec.copy(id = recId, sessionId = sessionId, date = cleanDate)
-                    if (recId in existingRecordIds) {
-                        batch.update(recRef, fixed.toUpdateMap())
-                    } else {
+                    firstBatch.set(recRef, fixed.toCreateMap(uid))
+                }
+                firstBatch.commit().await()
+
+                remainingChunks.forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { rec ->
+                        val recId = "${sessionId}_${rec.memberId.trim()}"
+                        val recRef = userDoc(uid).collection("attendanceRecords").document(recId)
+                        val fixed = rec.copy(id = recId, sessionId = sessionId, date = cleanDate)
                         batch.set(recRef, fixed.toCreateMap(uid))
                     }
+                    batch.commit().await()
                 }
-                batch.commit().await()
+            } else {
+                sessionRef.update(normalizedSession.toUpdateMap()).await()
+
+                val existingRecordIds = runCatching {
+                    withTimeout(8_000L) {
+                        userDoc(uid).collection("attendanceRecords")
+                            .whereEqualTo("sessionId", sessionId)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                }.getOrElse {
+                    runCatching {
+                        userDoc(uid).collection("attendanceRecords")
+                            .whereEqualTo("sessionId", sessionId)
+                            .get()
+                            .await()
+                    }.getOrNull()
+                }?.documents?.map { it.id }?.toSet().orEmpty()
+
+                validEntries.chunked(250).forEach { chunk ->
+                    try {
+                        val batch = db.batch()
+                        chunk.forEach { rec ->
+                            val recId = rec.id.ifBlank { "${sessionId}_${rec.memberId.trim()}" }
+                            val recRef = userDoc(uid).collection("attendanceRecords").document(recId)
+                            val fixed = rec.copy(id = recId, sessionId = sessionId, date = cleanDate)
+                            if (recId in existingRecordIds) {
+                                batch.update(recRef, fixed.toUpdateMap())
+                            } else {
+                                batch.set(recRef, fixed.toCreateMap(uid))
+                            }
+                        }
+                        batch.commit().await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Resilient per-record fallback in case a single record differed from cached state
+                        chunk.forEach { rec ->
+                            val recId = rec.id.ifBlank { "${sessionId}_${rec.memberId.trim()}" }
+                            val recRef = userDoc(uid).collection("attendanceRecords").document(recId)
+                            val fixed = rec.copy(id = recId, sessionId = sessionId, date = cleanDate)
+                            val recExists = runCatching {
+                                withTimeout(6_000L) { recRef.get(Source.SERVER).await().exists() }
+                            }.getOrElse {
+                                runCatching { recRef.get().await().exists() }.getOrDefault(false)
+                            }
+                            if (recExists) {
+                                recRef.update(fixed.toUpdateMap()).await()
+                            } else {
+                                recRef.set(fixed.toCreateMap(uid)).await()
+                            }
+                        }
+                    }
+                }
             }
             Result.success(sessionId)
         } catch (e: CancellationException) {

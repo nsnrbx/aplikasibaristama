@@ -872,4 +872,94 @@ test("PDF learning materials, pdfChunks, trophyCount, and 7 custom appConfig ima
   );
 });
 
+test("Atomic attendance session + records WriteBatch create and subsequent batch update succeed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const base = aliceDb.collection("users").doc(ALICE_UID);
+  const past = new Date(Date.now() - 4000);
+  const updated = new Date(Date.now() - 1000);
 
+  // 1. Atomic WriteBatch for brand-new session + multiple attendance records
+  const createBatch = aliceDb.batch();
+  const sesRef = base.collection("attendanceSessions").doc("ses_batch");
+  createBatch.set(sesRef, {
+    userId: ALICE_UID,
+    date: "04-12-2026",
+    topic: "Latihan Semaphore & Sandi",
+    reguFilter: "Semua",
+    classFilter: "Semua",
+    createdBy: "Kak Pembina",
+    createdAt: past,
+    updatedAt: past,
+  });
+  createBatch.set(base.collection("attendanceRecords").doc("ses_batch_mem_1"), {
+    userId: ALICE_UID,
+    sessionId: "ses_batch",
+    memberId: "mem_1",
+    date: "04-12-2026",
+    status: "HADIR",
+    note: "",
+    createdAt: past,
+    updatedAt: past,
+  });
+  createBatch.set(base.collection("attendanceRecords").doc("ses_batch_mem_2"), {
+    userId: ALICE_UID,
+    sessionId: "ses_batch",
+    memberId: "mem_2",
+    date: "04-12-2026",
+    status: "IZIN",
+    note: "Izin sakit perut",
+    createdAt: past,
+    updatedAt: past,
+  });
+  createBatch.set(base.collection("attendanceRecords").doc("ses_batch_mem_3"), {
+    userId: ALICE_UID,
+    sessionId: "ses_batch",
+    memberId: "mem_3",
+    date: "04-12-2026",
+    status: "ALPA",
+    note: "",
+    createdAt: past,
+    updatedAt: past,
+  });
+  await assertSucceeds(createBatch.commit());
+
+  // 2. Subsequent edit: update existing session, batch update existing records + set newly added member
+  await assertSucceeds(
+    sesRef.update({
+      topic: "Latihan Semaphore & Sandi (Revisi)",
+      updatedAt: updated,
+    })
+  );
+
+  const updateBatch = aliceDb.batch();
+  updateBatch.update(base.collection("attendanceRecords").doc("ses_batch_mem_2"), {
+    status: "HADIR",
+    note: "Menyusul hadir",
+    date: "04-12-2026",
+    updatedAt: updated,
+  });
+  updateBatch.update(base.collection("attendanceRecords").doc("ses_batch_mem_3"), {
+    status: "SAKIT",
+    note: "Demam",
+    date: "04-12-2026",
+    updatedAt: updated,
+  });
+  updateBatch.set(base.collection("attendanceRecords").doc("ses_batch_mem_4"), {
+    userId: ALICE_UID,
+    sessionId: "ses_batch",
+    memberId: "mem_4",
+    date: "04-12-2026",
+    status: "HADIR",
+    note: "",
+    createdAt: updated,
+    updatedAt: updated,
+  });
+  await assertSucceeds(updateBatch.commit());
+
+  const recSnap = await assertSucceeds(
+    base.collection("attendanceRecords").where("sessionId", "==", "ses_batch").get()
+  );
+  if (recSnap.size !== 4) {
+    throw new Error(`Expected 4 attendance records for ses_batch, got ${recSnap.size}`);
+  }
+});
