@@ -145,7 +145,7 @@ fun LearningCenterScreen(
     val materials = (materialsState as? UiState.Success)?.data.orEmpty()
 
     val learningCategories = appConfig.resolvedLearningCategories
-    var selectedCategory by remember { mutableStateOf("Semua") }
+    var selectedCategory by remember { mutableStateOf("") }
     var viewingMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var pdfReaderMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
     var editingMaterial by remember { mutableStateOf<LearningMaterial?>(null) }
@@ -157,8 +157,8 @@ fun LearningCenterScreen(
     val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
 
     LaunchedEffect(learningCategories) {
-        if (selectedCategory != "Semua" && selectedCategory !in learningCategories) {
-            selectedCategory = "Semua"
+        if (selectedCategory.isNotBlank() && selectedCategory !in learningCategories) {
+            selectedCategory = ""
         }
     }
 
@@ -171,8 +171,8 @@ fun LearningCenterScreen(
     }
 
     val filtered = remember(materials, selectedCategory) {
-        if (selectedCategory == "Semua") {
-            materials
+        if (selectedCategory.isBlank()) {
+            emptyList()
         } else {
             materials.filter { it.category.equals(selectedCategory, ignoreCase = true) }
         }
@@ -255,13 +255,23 @@ fun LearningCenterScreen(
                     categories = learningCategories,
                     selectedCategory = selectedCategory,
                     canEditTabs = canEditTabs,
+                    allLabel = null,
+                    wrapTabs = true,
                     onSelectCategory = { selectedCategory = it },
                     onEditTabsClick = { showEditTabsDialog = true },
                     countsByCategory = countsByCategory
                 )
             }
 
-            if (filtered.isEmpty()) {
+            if (selectedCategory.isBlank()) {
+                item {
+                    EmptyStatePanel(
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        title = "Pilih Kategori Bahan Ajar",
+                        subtitle = "Silakan ketuk salah satu kategori tab di atas untuk menampilkan bahan ajar yang tersedia."
+                    )
+                }
+            } else if (filtered.isEmpty()) {
                 item {
                     EmptyStatePanel(
                         icon = Icons.AutoMirrored.Rounded.MenuBook,
@@ -613,7 +623,12 @@ fun LearningCenterScreen(
                         isUploadingPdf = true
                         viewModel.saveLearningMaterialWithPdf(base, selectedPdfBytes) { ok ->
                             isUploadingPdf = false
-                            if (ok) showFormDialog = false
+                            if (ok) {
+                                if (selectedCategory.isBlank()) {
+                                    selectedCategory = base.category
+                                }
+                                showFormDialog = false
+                            }
                         }
                     },
                     enabled = !isReadingPdf && !isUploadingPdf && title.trim().length >= 2 && (content.trim().length >= 2 || hasPdfAttached),

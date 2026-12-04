@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -233,6 +235,83 @@ fun BaristamaScrollableTabs(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = chipFg,
                         maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BaristamaFlowTabs(
+    tabs: List<PillTabItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    hasPlaceholderFirst: Boolean = false
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val primaryColor = MaterialTheme.colorScheme.primary
+        tabs.forEachIndexed { index, tab ->
+            val selected = index == selectedIndex
+            val isPlaceholderSelected = hasPlaceholderFirst && index == 0 && selected
+            val chipBg by animateColorAsState(
+                targetValue = when {
+                    isPlaceholderSelected -> primaryColor.copy(alpha = 0.12f)
+                    selected -> primaryColor
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                animationSpec = spring(),
+                label = "flow_pill_bg"
+            )
+            val chipFg by animateColorAsState(
+                targetValue = when {
+                    isPlaceholderSelected -> primaryColor
+                    selected -> MaterialTheme.colorScheme.onPrimary
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                animationSpec = spring(),
+                label = "flow_pill_fg"
+            )
+            Surface(
+                color = chipBg,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    width = if (selected) 1.25.dp else 0.75.dp,
+                    color = if (selected) primaryColor else MaterialTheme.colorScheme.outlineVariant
+                ),
+                shadowElevation = if (selected && !isPlaceholderSelected) 3.dp else 0.5.dp,
+                modifier = Modifier
+                    .heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelect(index) }
+                    .then(if (tab.testTag.isNotBlank()) Modifier.testTag(tab.testTag) else Modifier)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (tab.icon != null) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = null,
+                            tint = if (selected && !isPlaceholderSelected) MaterialTheme.colorScheme.onPrimary else primaryColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = chipFg,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

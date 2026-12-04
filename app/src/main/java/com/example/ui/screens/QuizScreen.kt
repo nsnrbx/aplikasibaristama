@@ -117,9 +117,9 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     val questionCountOptions = appConfig.resolvedQuizQuestionCounts
 
     var setupTab by remember { mutableIntStateOf(0) } // 0 = Mulai Kuis, 1 = Peringkat, 2 = Bank Soal (Admin/Pembina)
-    var selectedCategory by remember { mutableStateOf("Semua Kategori") }
-    var leaderboardCategory by remember { mutableStateOf("Semua Kategori") }
-    var bankCategory by remember { mutableStateOf("Semua Kategori") }
+    var selectedCategory by remember { mutableStateOf("") }
+    var leaderboardCategory by remember { mutableStateOf("Semua") }
+    var bankCategory by remember(quizCategories) { mutableStateOf(quizCategories.firstOrNull().orEmpty()) }
     var selectedCount by remember { mutableIntStateOf(questionCountOptions.first()) }
     var participantName by remember(activeName) { mutableStateOf(activeName) }
 
@@ -137,6 +137,12 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     var showClearLeaderboardConfirm by remember { mutableStateOf(false) }
     var pendingDeleteQuestion by remember { mutableStateOf<QuizQuestion?>(null) }
 
+    val questionCountsByCategory = remember(allQuestions, quizCategories) {
+        quizCategories.associateWith { cat ->
+            allQuestions.count { it.category.equals(cat, ignoreCase = true) }
+        }
+    }
+
     val attemptCountsByCategory = remember(allAttempts, quizCategories) {
         quizCategories.associateWith { cat ->
             allAttempts
@@ -147,7 +153,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     }
 
     val rankedLeaderboard = remember(allAttempts, leaderboardCategory) {
-        val filtered = if (leaderboardCategory == "Semua Kategori") {
+        val filtered = if (leaderboardCategory == "Semua") {
             allAttempts
         } else {
             allAttempts.filter { it.category.equals(leaderboardCategory, ignoreCase = true) }
@@ -181,14 +187,14 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     }
 
     LaunchedEffect(quizCategories) {
-        if (selectedCategory != "Semua Kategori" && selectedCategory !in quizCategories) {
-            selectedCategory = "Semua Kategori"
+        if (selectedCategory.isNotBlank() && selectedCategory !in quizCategories) {
+            selectedCategory = ""
         }
-        if (leaderboardCategory != "Semua Kategori" && leaderboardCategory !in quizCategories) {
-            leaderboardCategory = "Semua Kategori"
+        if (leaderboardCategory != "Semua" && leaderboardCategory !in quizCategories) {
+            leaderboardCategory = "Semua"
         }
-        if (bankCategory != "Semua Kategori" && bankCategory !in quizCategories) {
-            bankCategory = "Semua Kategori"
+        if (bankCategory !in quizCategories) {
+            bankCategory = quizCategories.firstOrNull().orEmpty()
         }
     }
 
@@ -276,7 +282,10 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             categories = quizCategories,
                                             selectedCategory = selectedCategory,
                                             canEditTabs = canEditTabs,
-                                            allLabel = "Semua Kategori",
+                                            allLabel = null,
+                                            placeholderLabel = "Pilih Materi",
+                                            wrapTabs = true,
+                                            countsByCategory = questionCountsByCategory,
                                             onSelectCategory = { selectedCategory = it },
                                             onEditTabsClick = { showEditTabsDialog = true }
                                         )
@@ -328,14 +337,29 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                 )
                                             }
                                         }
+                                        val selectedPool = remember(allQuestions, selectedCategory) {
+                                            if (selectedCategory.isBlank()) {
+                                                emptyList()
+                                            } else {
+                                                allQuestions.filter { it.category.equals(selectedCategory, ignoreCase = true) }
+                                            }
+                                        }
+                                        if (selectedCategory.isBlank()) {
+                                            Text(
+                                                text = "Silakan pilih salah satu materi di tab Bidang Materi Kuis sebelum memulai.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else if (selectedPool.isEmpty()) {
+                                            Text(
+                                                text = "Belum ada soal tersedia pada materi \"$selectedCategory\". Pilih materi lainnya.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
                                         Button(
                                             onClick = {
-                                                val pool = if (selectedCategory == "Semua Kategori") {
-                                                    allQuestions
-                                                } else {
-                                                    allQuestions.filter { it.category.equals(selectedCategory, ignoreCase = true) }
-                                                }
-                                                val picked = (pool.ifEmpty { allQuestions }).shuffled().take(selectedCount)
+                                                val picked = selectedPool.shuffled().take(selectedCount)
                                                 if (picked.isNotEmpty()) {
                                                     activeQuizQuestions = picked
                                                     userAnswers.clear()
@@ -344,7 +368,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                     quizState = "RUNNING"
                                                 }
                                             },
-                                            enabled = allQuestions.isNotEmpty(),
+                                            enabled = selectedCategory.isNotBlank() && selectedPool.isNotEmpty(),
                                             colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -352,7 +376,13 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                         ) {
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                             Spacer(Modifier.width(8.dp))
-                                            Text("Mulai Kuis Sekarang")
+                                            Text(
+                                                when {
+                                                    selectedCategory.isBlank() -> "Pilih Materi Terlebih Dahulu"
+                                                    selectedPool.isEmpty() -> "Belum Ada Soal pada Materi Ini"
+                                                    else -> "Mulai Kuis Sekarang"
+                                                }
+                                            )
                                         }
                                         if (canManageQuiz) {
                                             OutlinedButton(
@@ -406,7 +436,8 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                     categories = quizCategories,
                                     selectedCategory = leaderboardCategory,
                                     canEditTabs = canEditTabs,
-                                    allLabel = "Semua Kategori",
+                                    allLabel = "Semua",
+                                    wrapTabs = true,
                                     onSelectCategory = { leaderboardCategory = it },
                                     onEditTabsClick = { showEditTabsDialog = true },
                                     countsByCategory = attemptCountsByCategory
@@ -416,7 +447,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                 item {
                                     EmptyStatePanel(
                                         icon = Icons.Rounded.EmojiEvents,
-                                        title = if (leaderboardCategory == "Semua Kategori") "Belum ada riwayat skor kuis" else "Belum ada skor di tab $leaderboardCategory",
+                                        title = if (leaderboardCategory == "Semua") "Belum ada riwayat skor kuis" else "Belum ada skor di tab $leaderboardCategory",
                                         subtitle = "Selesaikan kuis di tab Mulai Kuis untuk masuk ke papan peringkat."
                                     )
                                 }
@@ -485,8 +516,11 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
 
                     2 -> {
                         val bankList = remember(allQuestions, bankCategory) {
-                            if (bankCategory == "Semua Kategori") allQuestions
-                            else allQuestions.filter { it.category.equals(bankCategory, ignoreCase = true) }
+                            if (bankCategory.isBlank()) {
+                                emptyList()
+                            } else {
+                                allQuestions.filter { it.category.equals(bankCategory, ignoreCase = true) }
+                            }
                         }
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -518,7 +552,9 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                     categories = quizCategories,
                                     selectedCategory = bankCategory,
                                     canEditTabs = canEditTabs,
-                                    allLabel = "Semua Kategori",
+                                    allLabel = null,
+                                    wrapTabs = true,
+                                    countsByCategory = questionCountsByCategory,
                                     onSelectCategory = { bankCategory = it },
                                     onEditTabsClick = { showEditTabsDialog = true }
                                 )
@@ -851,12 +887,12 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     }
 
     if (showClearLeaderboardConfirm) {
-        val targetAttempts = if (leaderboardCategory == "Semua Kategori") {
+        val targetAttempts = if (leaderboardCategory == "Semua") {
             allAttempts
         } else {
             allAttempts.filter { it.category.equals(leaderboardCategory, ignoreCase = true) }
         }
-        val scopeLabel = if (leaderboardCategory == "Semua Kategori") "semua kategori" else "kategori \"$leaderboardCategory\""
+        val scopeLabel = if (leaderboardCategory == "Semua") "semua kategori" else "kategori \"$leaderboardCategory\""
         DeleteConfirmDialog(
             message = "Hapus ${targetAttempts.size} riwayat nilai kuis pada $scopeLabel? Tindakan ini tidak dapat dibatalkan.",
             onDismiss = { showClearLeaderboardConfirm = false },

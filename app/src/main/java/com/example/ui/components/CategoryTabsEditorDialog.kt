@@ -54,19 +54,37 @@ fun EditableCategoryTabSection(
     onSelectCategory: (String) -> Unit,
     onEditTabsClick: () -> Unit,
     modifier: Modifier = Modifier,
-    allLabel: String = "Semua",
+    allLabel: String? = "Semua",
+    placeholderLabel: String? = null,
+    wrapTabs: Boolean = false,
     countsByCategory: Map<String, Int>? = null
 ) {
-    val allOptions = remember(categories, allLabel) { listOf(allLabel) + categories }
-    val pillTabs = remember(allOptions, countsByCategory, allLabel) {
+    val allOptions = remember(categories, allLabel, placeholderLabel) {
+        buildList {
+            if (!placeholderLabel.isNullOrBlank()) add(placeholderLabel)
+            if (!allLabel.isNullOrBlank()) add(allLabel)
+            addAll(categories)
+        }
+    }
+    val pillTabs = remember(allOptions, countsByCategory, allLabel, placeholderLabel) {
         allOptions.map { label ->
-            val countSuffix = countsByCategory?.let { map ->
-                val count = if (label == allLabel) map.values.sum() else (map[label] ?: 0)
-                " ($count)"
-            }.orEmpty()
+            val countSuffix = if (label == placeholderLabel) {
+                ""
+            } else {
+                countsByCategory?.let { map ->
+                    val count = if (label == allLabel) map.values.sum() else (map[label] ?: 0)
+                    " ($count)"
+                }.orEmpty()
+            }
             PillTabItem(label = "$label$countSuffix")
         }
     }
+    val effectiveSelected = if (selectedCategory.isBlank() && !placeholderLabel.isNullOrBlank()) {
+        placeholderLabel
+    } else {
+        selectedCategory
+    }
+    val selectedIdx = allOptions.indexOf(effectiveSelected)
 
     Surface(
         modifier = modifier
@@ -116,13 +134,26 @@ fun EditableCategoryTabSection(
                 }
             }
 
-            BaristamaScrollableTabs(
-                tabs = pillTabs,
-                selectedIndex = allOptions.indexOf(selectedCategory).coerceAtLeast(0),
-                onSelect = { idx ->
-                    onSelectCategory(allOptions.getOrElse(idx) { allLabel })
-                }
-            )
+            if (wrapTabs) {
+                BaristamaFlowTabs(
+                    tabs = pillTabs,
+                    selectedIndex = selectedIdx,
+                    hasPlaceholderFirst = !placeholderLabel.isNullOrBlank(),
+                    onSelect = { idx ->
+                        val picked = allOptions.getOrNull(idx).orEmpty()
+                        onSelectCategory(if (picked == placeholderLabel) "" else picked)
+                    }
+                )
+            } else {
+                BaristamaScrollableTabs(
+                    tabs = pillTabs,
+                    selectedIndex = selectedIdx.coerceAtLeast(0),
+                    onSelect = { idx ->
+                        val picked = allOptions.getOrNull(idx) ?: allLabel.orEmpty()
+                        onSelectCategory(if (picked == placeholderLabel) "" else picked)
+                    }
+                )
+            }
         }
     }
 }
