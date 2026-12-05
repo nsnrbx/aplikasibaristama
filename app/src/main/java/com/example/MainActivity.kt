@@ -130,6 +130,7 @@ private fun AppContent() {
                 androidx.compose.runtime.LaunchedEffect(invalidatedReason) {
                     val reason = invalidatedReason
                     if (!reason.isNullOrBlank()) {
+                        viewModel.markSessionOffline()
                         authErrorMessage = reason
                         authScreenConfig = portalCache.load().appConfig
                         activePinSession = null
@@ -142,6 +143,7 @@ private fun AppContent() {
                     MainAppShell(
                         viewModel = viewModel,
                         onSignOut = {
+                            viewModel.markSessionOffline()
                             portalCache.setAutoRestoreSession(false)
                             authErrorMessage = null
                             authScreenConfig = portalCache.load().appConfig
@@ -150,6 +152,7 @@ private fun AppContent() {
                             openAdminPortal = false
                         },
                         onLockForMemberLogin = {
+                            viewModel.markSessionOffline()
                             portalCache.setAutoRestoreSession(false)
                             authErrorMessage = null
                             authScreenConfig = portalCache.load().appConfig

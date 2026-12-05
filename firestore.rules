@@ -133,6 +133,16 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidUserPresence(data, userId) {
+      return data.userId == userId &&
+             isOptStr(data, 'memberId', 128) &&
+             isOptStr(data, 'staffId', 128) &&
+             isReqStr(data, 'fullName', 1, 120) &&
+             data.online is bool &&
+             isValidTimestamp(data.lastActiveAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidAttendanceSession(data, userId) {
       return data.userId == userId &&
              isReqStr(data, 'date', 4, 30) &&
@@ -411,6 +421,22 @@ service cloud.firestore {
                          ) &&
                          isValidScoutMember(incoming(), userId);
         allow delete: if isValidId(userId) && isValidId(memberId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /memberPresence/{presenceId} {
+        allow get: if isValidId(userId) && isValidId(presenceId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(presenceId) &&
+                         (isOwner(userId) || isAdmin() || workspaceExists(userId)) &&
+                         incoming().keys().hasAll(['userId', 'fullName', 'online', 'lastActiveAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'memberId', 'staffId', 'fullName', 'online', 'lastActiveAt', 'updatedAt']) &&
+                         isValidUserPresence(incoming(), userId);
+        allow update: if isValidId(userId) && isValidId(presenceId) &&
+                         (isOwner(userId) || isAdmin() || workspaceExists(userId)) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'staffId', 'fullName', 'online', 'lastActiveAt', 'updatedAt']) &&
+                         isValidUserPresence(incoming(), userId);
+        allow delete: if isValidId(userId) && isValidId(presenceId) && (isOwner(userId) || isAdmin());
       }
 
       match /attendanceSessions/{sessionId} {

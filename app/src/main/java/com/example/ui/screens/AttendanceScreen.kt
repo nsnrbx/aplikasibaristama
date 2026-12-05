@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -62,12 +64,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +83,7 @@ import com.example.data.model.AppRole
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
+import com.example.data.model.UserPresence
 import com.example.ui.components.AttendanceStatusPill
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.DeleteConfirmDialog
@@ -96,6 +101,7 @@ import com.example.util.AdminPrintableQrDialog
 import com.example.util.DateUtils
 import com.example.util.ExportUtils
 import com.example.util.buildAttendanceSessionQrPayload
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -107,7 +113,10 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
     val membersState by viewModel.membersState.collectAsStateWithLifecycle()
     val sessionsState by viewModel.sessionsState.collectAsStateWithLifecycle()
     val recordsState by viewModel.recordsState.collectAsStateWithLifecycle()
+    val presenceState by viewModel.presenceState.collectAsStateWithLifecycle()
+    val staffAccountsState by viewModel.staffAccountsState.collectAsStateWithLifecycle()
 
+    val isAdminOnly = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
     if (!canEdit) {
         Column(
@@ -125,12 +134,47 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         return
     }
 
+    var presenceNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(isAdminOnly) {
+        if (!isAdminOnly) return@LaunchedEffect
+        while (true) {
+            presenceNowMs = System.currentTimeMillis()
+            delay(15_000L)
+        }
+    }
+
     val allRoster = (membersState as? UiState.Success)?.data.orEmpty()
     val allMembersById = remember(allRoster) { allRoster.associateBy { it.id } }
     val members = remember(allRoster) {
         allRoster
             .filter { !it.isAlumni && it.status == "Aktif" }
             .sortedBy { it.nia }
+    }
+    val presenceRecords = (presenceState as? UiState.Success)?.data.orEmpty()
+    val staffAccounts = (staffAccountsState as? UiState.Success)?.data.orEmpty()
+    val staffIdsByMemberId = remember(staffAccounts) {
+        staffAccounts
+            .filter { it.linkedMemberId.isNotBlank() && it.id.isNotBlank() }
+            .groupBy { it.linkedMemberId }
+            .mapValues { (_, list) -> list.map { it.id }.toSet() }
+    }
+    val memberOnlineMap = remember(members, presenceRecords, staffIdsByMemberId, presenceNowMs, isAdminOnly) {
+        if (!isAdminOnly) {
+            emptyMap()
+        } else {
+            members.associate { m ->
+                val linkedStaffIds = staffIdsByMemberId[m.id].orEmpty()
+                val matching = presenceRecords.filter { p ->
+                    p.memberId == m.id ||
+                        p.id == m.id ||
+                        (p.staffId.isNotBlank() && p.staffId in linkedStaffIds)
+                }
+                val latest = matching.maxByOrNull { p ->
+                    p.lastActiveAt?.toDate()?.time ?: p.updatedAt?.toDate()?.time ?: 0L
+                }
+                m.id to (latest?.isEffectivelyOnline(presenceNowMs) == true)
+            }
+        }
     }
     val sessions = (sessionsState as? UiState.Success)?.data.orEmpty()
         .sortedByDescending { DateUtils.toSortableKey(it.date) }
@@ -601,6 +645,18 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (isAdminOnly && filteredMembers.isNotEmpty()) {
+                                        val onlineCount = filteredMembers.count { memberOnlineMap[it.id] == true }
+                                        val offlineCount = filteredMembers.size - onlineCount
+                                        Text(
+                                            text = "Status Pengguna: $onlineCount Online • $offlineCount Offline",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (onlineCount > 0) StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 Surface(color = StatusHadir, shape = RoundedCornerShape(999.dp)) {
                                     Text(
@@ -701,7 +757,14 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    AttendanceStatusPill(status)
+                                    if (isAdminOnly) {
+                                        UserPresencePill(
+                                            isOnline = memberOnlineMap[member.id] == true,
+                                            modifier = Modifier.testTag("attendance_presence_badge_${member.id}")
+                                        )
+                                    } else {
+                                        AttendanceStatusPill(status)
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -998,7 +1061,11 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    AttendanceStatusPill(draftStatuses[candidate.id] ?: AttendanceStatus.HADIR)
+                                    if (isAdminOnly) {
+                                        UserPresencePill(isOnline = memberOnlineMap[candidate.id] == true)
+                                    } else {
+                                        AttendanceStatusPill(draftStatuses[candidate.id] ?: AttendanceStatus.HADIR)
+                                    }
                                 }
                             }
                         }
@@ -1123,5 +1190,42 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                 showClearAllAttendanceConfirm = false
             }
         )
+    }
+}
+
+@Composable
+private fun UserPresencePill(
+    isOnline: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (isOnline) StatusHadirContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+    val borderColor = if (isOnline) StatusHadir.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+    val dotColor = if (isOnline) StatusHadir else MaterialTheme.colorScheme.outline
+    val labelColor = if (isOnline) StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = if (isOnline) "Online" else "Offline",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = labelColor
+            )
+        }
     }
 }

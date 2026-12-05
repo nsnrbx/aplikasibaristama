@@ -650,6 +650,44 @@ data class Announcement(
     )
 }
 
+@Keep
+@IgnoreExtraProperties
+data class UserPresence(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val memberId: String = "",
+    val staffId: String = "",
+    val fullName: String = "",
+    val online: Boolean = false,
+    @ServerTimestamp val lastActiveAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isEffectivelyOnline(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!online) return false
+        val tsMs = lastActiveAt?.toDate()?.time ?: updatedAt?.toDate()?.time ?: return false
+        return (nowMs - tsMs) <= 75_000L
+    }
+
+    fun toWriteMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        if (memberId.isNotBlank()) put("memberId", memberId.trim().take(128))
+        if (staffId.isNotBlank()) put("staffId", staffId.trim().take(128))
+        put("fullName", fullName.trim().ifBlank { "Anggota" }.take(120))
+        put("online", online)
+        put("lastActiveAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        if (memberId.isNotBlank()) put("memberId", memberId.trim().take(128))
+        if (staffId.isNotBlank()) put("staffId", staffId.trim().take(128))
+        put("fullName", fullName.trim().ifBlank { "Anggota" }.take(120))
+        put("online", online)
+        put("lastActiveAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
 enum class AppThemePalette(val key: String, val label: String) {
     MERAH("MERAH", "Merah Pramuka"),
     COKLAT("COKLAT", "Coklat Kwartir"),

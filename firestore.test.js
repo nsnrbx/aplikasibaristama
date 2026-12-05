@@ -963,3 +963,54 @@ test("Atomic attendance session + records WriteBatch create and subsequent batch
     throw new Error(`Expected 4 attendance records for ses_batch, got ${recSnap.size}`);
   }
 });
+
+test("memberPresence allows student heartbeat writes, Admin/owner reads, and blocks unauthenticated reads or deletes", async () => {
+  const past = new Date(Date.now() - 4000);
+  const updated = new Date(Date.now() - 1000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Admin Gudep",
+      workspaceInitialized: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const presenceRef = unauthDb.collection("users").doc(ALICE_UID).collection("memberPresence").doc("mem_1");
+
+  await assertSucceeds(
+    presenceRef.set({
+      userId: ALICE_UID,
+      memberId: "mem_1",
+      staffId: "st_1",
+      fullName: "Raka Pratama",
+      online: true,
+      lastActiveAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    presenceRef.update({
+      online: false,
+      lastActiveAt: updated,
+      updatedAt: updated,
+    })
+  );
+
+  // Unauthenticated or other non-admin user cannot list/read/delete presence
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("memberPresence").get());
+  await assertFails(presenceRef.get());
+  await assertFails(presenceRef.delete());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("memberPresence").get());
+
+  // Workspace owner (Admin) can list and delete presence
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("memberPresence").get());
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("memberPresence").doc("mem_1").delete()
+  );
+});

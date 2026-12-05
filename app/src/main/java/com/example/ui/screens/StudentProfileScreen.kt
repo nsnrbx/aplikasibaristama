@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.data.model.AppRole
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PhotoCropResizeDialog
@@ -137,11 +139,30 @@ fun StudentProfileScreen(
 
         if (myMember == null) {
             item {
-                EmptyStatePanel(
-                    icon = Icons.Rounded.Person,
-                    title = portalName,
-                    subtitle = "Akun siswa Anda belum tertaut ke data anggota KTA. Minta Admin menautkan akun di menu Data Anggota."
-                )
+                val isPreview = !viewModel.isMemberPinSession && activeRole == AppRole.ANGGOTA
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    EmptyStatePanel(
+                        icon = Icons.Rounded.Person,
+                        title = portalName,
+                        subtitle = if (isPreview) {
+                            "Mode Pratinjau Anggota. Tambahkan anggota di menu Data Anggota untuk melihat tampilan KTA siswa."
+                        } else {
+                            "Akun siswa Anda belum tertaut ke data anggota KTA. Minta Admin menautkan akun di menu Pengaturan, atau tekan tombol sinkronisasi di bawah."
+                        }
+                    )
+                    if (viewModel.isMemberPinSession && linkedMemberId.isBlank()) {
+                        FilledTonalButton(
+                            onClick = { viewModel.refreshStudentSessionSync() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sync_student_profile_account_button")
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sinkronkan Akun Saya")
+                        }
+                    }
+                }
             }
         } else {
             item {

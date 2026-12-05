@@ -24,10 +24,15 @@ import com.example.data.model.QuizAttempt
 import com.example.data.model.QuizQuestion
 import com.example.data.model.ScoutMember
 import com.example.data.model.StaffAccount
+import com.example.data.model.UserPresence
 import com.example.util.DateUtils
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -38,7 +43,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -93,6 +100,10 @@ class BaristamaViewModel(
 
     private val _sessionInvalidatedMessage = MutableStateFlow<String?>(null)
     val sessionInvalidatedMessage: StateFlow<String?> = _sessionInvalidatedMessage.asStateFlow()
+
+    private val _latestPinAccount = MutableStateFlow(initialPinAccount)
+    private var isSessionForeground = false
+    private var heartbeatJob: Job? = null
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -274,6 +285,22 @@ class BaristamaViewModel(
             )
     }
 
+    val presenceState: StateFlow<UiState<List<UserPresence>>> = if (hasFirebaseHostSession) {
+        repository.observeUserPresence(currentUserId)
+            .map<List<UserPresence>, UiState<List<UserPresence>>> { UiState.Success(it) }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(UiState.Success(emptyList()))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Success(emptyList())
+            )
+    } else {
+        MutableStateFlow<UiState<List<UserPresence>>>(UiState.Success(emptyList())).asStateFlow()
+    }
+
     init {
         if (currentUserId.isNotBlank() && initialPinAccount == null) {
             viewModelScope.launch {
@@ -291,15 +318,22 @@ class BaristamaViewModel(
             }
         } else if (isMemberPinSession && initialPinAccount != null && currentUserId.isNotBlank()) {
             viewModelScope.launch {
+                var verifiedServerDoc = false
                 repository.authenticateMemberOnline(initialPinAccount.username, initialPinAccount.pinCode)
                     .onSuccess { outcome ->
                         when (outcome) {
                             is MemberLoginOutcome.Success -> {
+                                verifiedServerDoc = true
                                 val fresh = outcome.session.account
+                                val prevLinked = _linkedMemberId.value
+                                _latestPinAccount.value = fresh
                                 _linkedMemberId.value = fresh.linkedMemberId
                                 _activeRole.value = fresh.appRole
                                 _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
                                 portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                if (isSessionForeground && fresh.linkedMemberId != prevLinked) {
+                                    sendPresenceUpdate(online = true)
+                                }
                             }
                             is MemberLoginOutcome.Inactive -> {
                                 portalCache.setAutoRestoreSession(false)
@@ -313,8 +347,134 @@ class BaristamaViewModel(
                             }
                         }
                     }
+
+                repository.observeMemberLoginAccount(initialPinAccount.username, initialPinAccount.pinCode)
+                    .collect { liveSession ->
+                        if (liveSession == null) {
+                            if (verifiedServerDoc) {
+                                portalCache.setAutoRestoreSession(false)
+                                _sessionInvalidatedMessage.value =
+                                    "Username atau PIN akun Anda telah diubah atau dihapus oleh Admin. Silakan masuk ulang."
+                            }
+                            return@collect
+                        }
+                        verifiedServerDoc = true
+                        val fresh = liveSession.account
+                        if (!fresh.active) {
+                            portalCache.setAutoRestoreSession(false)
+                            _sessionInvalidatedMessage.value =
+                                "Akun \"${fresh.fullName}\" sedang dinonaktifkan oleh Admin."
+                            return@collect
+                        }
+                        val prevLinked = _linkedMemberId.value
+                        _latestPinAccount.value = fresh
+                        _linkedMemberId.value = fresh.linkedMemberId
+                        _activeRole.value = fresh.appRole
+                        _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
+                        portalCache.cacheAuthenticatedMember(fresh, liveSession.hostUserId)
+                        if (isSessionForeground && fresh.linkedMemberId != prevLinked) {
+                            sendPresenceUpdate(online = true)
+                        }
+                    }
             }
         }
+    }
+
+    private suspend fun sendPresenceUpdate(online: Boolean) {
+        if (!isMemberPinSession || currentUserId.isBlank()) return
+        val acc = _latestPinAccount.value ?: return
+        val memberId = _linkedMemberId.value.ifBlank { acc.linkedMemberId }
+        val fullName = _activePortalName.value.ifBlank { acc.fullName.ifBlank { acc.username } }
+        repository.updateUserPresence(
+            hostUserId = currentUserId,
+            memberId = memberId,
+            staffId = acc.id,
+            fullName = fullName,
+            online = online
+        )
+    }
+
+    fun setSessionForegroundActive(active: Boolean) {
+        isSessionForeground = active
+        if (!isMemberPinSession || currentUserId.isBlank()) return
+        heartbeatJob?.cancel()
+        if (active) {
+            heartbeatJob = viewModelScope.launch {
+                while (isActive) {
+                    sendPresenceUpdate(online = true)
+                    delay(30_000L)
+                }
+            }
+        } else {
+            val hostUid = currentUserId
+            val acc = _latestPinAccount.value ?: return
+            val memberId = _linkedMemberId.value.ifBlank { acc.linkedMemberId }
+            val fullName = _activePortalName.value.ifBlank { acc.fullName.ifBlank { acc.username } }
+            CoroutineScope(Dispatchers.IO).launch {
+                withTimeoutOrNull(4_000L) {
+                    repository.updateUserPresence(hostUid, memberId, acc.id, fullName, online = false)
+                }
+            }
+        }
+    }
+
+    fun markSessionOffline() {
+        isSessionForeground = false
+        heartbeatJob?.cancel()
+        if (!isMemberPinSession || currentUserId.isBlank()) return
+        val hostUid = currentUserId
+        val acc = _latestPinAccount.value ?: return
+        val memberId = _linkedMemberId.value.ifBlank { acc.linkedMemberId }
+        val fullName = _activePortalName.value.ifBlank { acc.fullName.ifBlank { acc.username } }
+        CoroutineScope(Dispatchers.IO).launch {
+            withTimeoutOrNull(4_000L) {
+                repository.updateUserPresence(hostUid, memberId, acc.id, fullName, online = false)
+            }
+        }
+    }
+
+    fun refreshStudentSessionSync() {
+        val acc = _latestPinAccount.value ?: return
+        if (!isMemberPinSession || currentUserId.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.authenticateMemberOnline(acc.username, acc.pinCode)
+                    .onSuccess { outcome ->
+                        when (outcome) {
+                            is MemberLoginOutcome.Success -> {
+                                val fresh = outcome.session.account
+                                _latestPinAccount.value = fresh
+                                _linkedMemberId.value = fresh.linkedMemberId
+                                _activeRole.value = fresh.appRole
+                                _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
+                                portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                _feedbackMessage.value = if (fresh.linkedMemberId.isNotBlank()) {
+                                    "Data akun siswa berhasil disinkronkan!"
+                                } else {
+                                    "Akun aktif, namun Admin belum menautkan akun ini ke Data Anggota."
+                                }
+                            }
+                            is MemberLoginOutcome.Inactive -> {
+                                _feedbackMessage.value = "Akun sedang dinonaktifkan oleh Admin."
+                            }
+                            MemberLoginOutcome.NotFound -> {
+                                _feedbackMessage.value = "Akun tidak ditemukan di server."
+                            }
+                        }
+                    }
+                    .onFailure {
+                        _feedbackMessage.value = "Gagal menyinkronkan akun. Periksa koneksi internet."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    override fun onCleared() {
+        markSessionOffline()
+        super.onCleared()
     }
 
     fun clearFeedback() {

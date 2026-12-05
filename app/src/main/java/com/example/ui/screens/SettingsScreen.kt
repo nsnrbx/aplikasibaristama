@@ -1262,7 +1262,21 @@ fun StaffAccountDialog(
         mutableStateOf(initial?.appRole?.name ?: AppRole.ANGGOTA.name)
     }
     var linkedMemberId by remember(stateKey) {
-        mutableStateOf(initial?.linkedMemberId ?: "")
+        val raw = initial?.linkedMemberId.orEmpty().trim()
+        val exists = raw.isNotBlank() && members.any { it.id == raw }
+        val autoResolved = if (exists) {
+            raw
+        } else if (initial != null && initial.appRole == AppRole.ANGGOTA) {
+            val initName = initial.fullName.trim().replace(Regex("\\s+"), " ")
+            val initUser = initial.username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
+            members.firstOrNull {
+                it.fullName.trim().replace(Regex("\\s+"), " ").equals(initName, ignoreCase = true) ||
+                    it.nia.trim().equals(initUser, ignoreCase = true)
+            }?.id.orEmpty()
+        } else {
+            ""
+        }
+        mutableStateOf(autoResolved)
     }
     var active by remember(stateKey) {
         mutableStateOf(initial?.active ?: true)

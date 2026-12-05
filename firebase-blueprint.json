@@ -301,6 +301,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "body", "author", "date", "pinned", "createdAt", "updatedAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Real-time foreground online/offline heartbeat status per user/member",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberId": { "type": "string" },
+        "staffId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "online": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "online", "lastActiveAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -323,6 +338,10 @@
     "/users/{userId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/ScoutMember" },
       "description": "Scout members data"
+    },
+    "/users/{userId}/memberPresence/{presenceId}": {
+      "schema": { "$ref": "#/entities/UserPresence" },
+      "description": "Real-time user online/offline presence status for Admin attendance screen"
     },
     "/users/{userId}/attendanceSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/AttendanceSession" },
