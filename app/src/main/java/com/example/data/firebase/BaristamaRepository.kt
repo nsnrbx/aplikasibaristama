@@ -105,7 +105,7 @@ class BaristamaRepository(
         val userCandidates = listOf(cleanUser, rawCleanUser, "@$cleanUser")
             .filter { it.length >= 2 }
             .distinctBy { it.lowercase() }
-        val pinCandidates = listOf(cleanPin, cleanPin.lowercase()).distinct()
+        val pinCandidates = listOf(cleanPin, cleanPin.lowercase(), cleanPin.uppercase()).distinct()
         val keysToTry = buildList {
             for (u in userCandidates) {
                 for (p in pinCandidates) {
@@ -222,8 +222,9 @@ class BaristamaRepository(
             }
         }
 
-        if (!anyServerResponse && lastNetworkError != null) {
-            return Result.failure(lastNetworkError!!)
+        val netErr = lastNetworkError
+        if (!anyServerResponse && netErr != null) {
+            return Result.failure(netErr)
         }
         return Result.success(MemberLoginOutcome.NotFound)
     }
@@ -683,7 +684,12 @@ class BaristamaRepository(
             }.getOrElse {
                 userDoc(uid).collection("staffAccounts").get().await()
             }
-            val memberDocs = runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
+            val memberDocs = runCatching {
+                withTimeout(10_000L) { userDoc(uid).collection("members").get(Source.SERVER).await() }
+            }.getOrElse {
+                runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
+            }
+            val validMemberIds = memberDocs?.documents?.map { it.id }?.toSet().orEmpty()
             val memberIdByName = memberDocs?.documents
                 ?.mapNotNull { doc ->
                     val name = doc.getString("fullName")?.trim()
@@ -706,12 +712,18 @@ class BaristamaRepository(
                 val rawAcc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
                 val normalizedName = rawAcc.fullName.trim().replace(Regex("\\s+"), " ").lowercase()
                 val normalizedUser = normalizeMemberUsername(rawAcc.username)
-                val resolvedId = if (rawAcc.appRole == AppRole.ANGGOTA && rawAcc.linkedMemberId.isBlank()) {
-                    memberIdByName[normalizedName]
-                        ?: memberIdByNia[normalizedUser.lowercase()]
-                        ?: ""
+                val existingLinkedValid = rawAcc.linkedMemberId.isNotBlank() &&
+                    (memberDocs == null || rawAcc.linkedMemberId in validMemberIds)
+                val resolvedId = if (rawAcc.appRole == AppRole.ANGGOTA) {
+                    if (existingLinkedValid) {
+                        rawAcc.linkedMemberId
+                    } else {
+                        memberIdByName[normalizedName]
+                            ?: memberIdByNia[normalizedUser.lowercase()]
+                            ?: ""
+                    }
                 } else {
-                    rawAcc.linkedMemberId
+                    if (existingLinkedValid) rawAcc.linkedMemberId else ""
                 }
                 val cleanPin = rawAcc.pinCode.trim().filter { it.isLetterOrDigit() }
                 val needsUsernameClean = normalizedUser != rawAcc.username.trim()
@@ -778,16 +790,27 @@ class BaristamaRepository(
         return try {
             val uid = requireUserId()
             val normalizedTargetName = cleanFullName.replace(Regex("\\s+"), " ")
-            val resolvedLinkedId = if (account.appRole == AppRole.ANGGOTA && account.linkedMemberId.isBlank()) {
-                val memberDocs = runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
-                memberDocs?.documents?.firstOrNull { doc ->
-                    val docName = doc.getString("fullName")?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
-                    val docNia = doc.getString("nia")?.trim().orEmpty()
-                    docName.equals(normalizedTargetName, ignoreCase = true) ||
-                        docNia.equals(cleanUsername, ignoreCase = true)
-                }?.id.orEmpty()
+            val memberDocs = runCatching {
+                withTimeout(7_000L) { userDoc(uid).collection("members").get(Source.SERVER).await() }
+            }.getOrElse {
+                runCatching { userDoc(uid).collection("members").get().await() }.getOrNull()
+            }
+            val requestedLinkedId = account.linkedMemberId.trim()
+            val linkedIdExists = requestedLinkedId.isNotBlank() &&
+                (memberDocs == null || memberDocs.documents.any { it.id == requestedLinkedId })
+            val resolvedLinkedId = if (account.appRole == AppRole.ANGGOTA) {
+                if (linkedIdExists) {
+                    requestedLinkedId
+                } else {
+                    memberDocs?.documents?.firstOrNull { doc ->
+                        val docName = doc.getString("fullName")?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+                        val docNia = doc.getString("nia")?.trim().orEmpty()
+                        docName.equals(normalizedTargetName, ignoreCase = true) ||
+                            docNia.equals(cleanUsername, ignoreCase = true)
+                    }?.id.orEmpty()
+                }
             } else {
-                account.linkedMemberId.trim()
+                if (linkedIdExists) requestedLinkedId else ""
             }
 
             // Read latest staffAccounts so stale cache never causes false duplicate conflicts or duplicate records
@@ -842,7 +865,12 @@ class BaristamaRepository(
                 Result.success(resolvedAccount.copy(id = docRef.id))
             } else {
                 val docRef = userDoc(uid).collection("staffAccounts").document(resolvedAccount.id)
-                val oldSnap = runCatching { docRef.get().await() }.getOrNull()
+                val oldSnap = currentStaffDocs.firstOrNull { it.id == resolvedAccount.id }
+                    ?: runCatching {
+                        withTimeout(6_000L) { docRef.get(Source.SERVER).await() }
+                    }.getOrElse {
+                        runCatching { docRef.get().await() }.getOrNull()
+                    }
                 val oldUsername = oldSnap?.getString("username").orEmpty()
                 val oldPin = oldSnap?.getString("pinCode").orEmpty()
                 upsertMemberLoginIndex(uid, resolvedAccount.id, resolvedAccount)
@@ -857,7 +885,14 @@ class BaristamaRepository(
                     }
                 }
                 if (oldSnap?.exists() == true) {
-                    docRef.update(resolvedAccount.toUpdateMap()).await()
+                    try {
+                        docRef.update(resolvedAccount.toUpdateMap()).await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        runCatching { docRef.delete().await() }
+                        docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                    }
                 } else {
                     docRef.set(resolvedAccount.toCreateMap(uid)).await()
                 }
@@ -1166,7 +1201,7 @@ class BaristamaRepository(
         address: String,
         photoUri: String
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: hostUserId.trim()
+        val uid = hostUserId.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
         if (uid.isBlank() || memberId.isBlank()) {
             return Result.failure(IllegalStateException("Profil anggota belum tertaut ke data KTA."))
         }
@@ -1191,33 +1226,58 @@ class BaristamaRepository(
         }
     }
 
+    fun sanitizeSessionCode(raw: String): String =
+        raw.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
+
+    private fun validateOptionalSessionCode(raw: String): String {
+        if (raw.isBlank()) return ""
+        val clean = sanitizeSessionCode(raw)
+        require(clean.length >= 3) { "Kode sesi manual minimal 3 karakter (huruf, angka, _ atau -)." }
+        return clean
+    }
+
     // Attendance
     suspend fun saveAttendanceSessionAndRecords(
         session: AttendanceSession,
-        entries: List<AttendanceRecord>
+        entries: List<AttendanceRecord>,
+        desiredSessionCode: String = ""
     ): Result<String> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/attendanceSessions"
         return try {
             val uid = requireUserId()
             val cleanTopic = session.topic.trim().ifBlank { "Latihan Rutin" }.take(160)
             val cleanDate = DateUtils.formatDdMmYyyy(session.date.trim().ifBlank { DateUtils.todayDdMmYyyy() }).take(30)
+            val cleanCustomCode = validateOptionalSessionCode(desiredSessionCode)
             val normalizedSession = session.copy(topic = cleanTopic, date = cleanDate)
             require(normalizedSession.topic.length >= 2) { "Materi latihan wajib diisi" }
             require(normalizedSession.date.length >= 4) { "Tanggal wajib diisi" }
-
-            val sessionRef = if (normalizedSession.id.isBlank()) {
-                userDoc(uid).collection("attendanceSessions").document()
-            } else {
-                userDoc(uid).collection("attendanceSessions").document(normalizedSession.id)
-            }
-            path = sessionRef.path
-            val sessionId = sessionRef.id
 
             val validEntries = entries
                 .filter { it.memberId.isNotBlank() }
                 .distinctBy { it.memberId.trim() }
 
-            val sessionExists = if (normalizedSession.id.isBlank()) {
+            // Handle renaming existing session ID when Admin edits the manual session code
+            val existingId = normalizedSession.id.trim()
+            if (existingId.isNotBlank() && cleanCustomCode.isNotBlank() && cleanCustomCode != existingId) {
+                val renameResult = renameAttendanceSessionInternal(
+                    uid = uid,
+                    oldSessionId = existingId,
+                    newCode = cleanCustomCode,
+                    updatedSession = normalizedSession.copy(id = cleanCustomCode),
+                    explicitEntries = validEntries
+                )
+                return Result.success(renameResult.id)
+            }
+
+            val sessionRef = when {
+                existingId.isNotBlank() -> userDoc(uid).collection("attendanceSessions").document(existingId)
+                cleanCustomCode.isNotBlank() -> userDoc(uid).collection("attendanceSessions").document(cleanCustomCode)
+                else -> userDoc(uid).collection("attendanceSessions").document()
+            }
+            path = sessionRef.path
+            val sessionId = sessionRef.id
+
+            val sessionExists = if (existingId.isBlank() && cleanCustomCode.isBlank()) {
                 false
             } else {
                 runCatching {
@@ -1225,6 +1285,12 @@ class BaristamaRepository(
                 }.getOrElse {
                     runCatching { sessionRef.get().await().exists() }.getOrDefault(false)
                 }
+            }
+
+            if (existingId.isBlank() && cleanCustomCode.isNotBlank() && sessionExists) {
+                throw IllegalArgumentException(
+                    "Kode sesi \"$cleanCustomCode\" sudah dipakai oleh sesi lain. Gunakan kode lain atau edit sesi tersebut."
+                )
             }
 
             if (!sessionExists) {
@@ -1315,6 +1381,124 @@ class BaristamaRepository(
         }
     }
 
+    private suspend fun renameAttendanceSessionInternal(
+        uid: String,
+        oldSessionId: String,
+        newCode: String,
+        updatedSession: AttendanceSession? = null,
+        explicitEntries: List<AttendanceRecord>? = null
+    ): AttendanceSession {
+        val oldRef = userDoc(uid).collection("attendanceSessions").document(oldSessionId)
+        val newRef = userDoc(uid).collection("attendanceSessions").document(newCode)
+
+        val newAlreadyExists = runCatching {
+            withTimeout(7_000L) { newRef.get(Source.SERVER).await() }.exists()
+        }.getOrElse {
+            runCatching { newRef.get().await().exists() }.getOrDefault(false)
+        }
+        if (newAlreadyExists) {
+            throw IllegalArgumentException("Kode sesi \"$newCode\" sudah digunakan oleh sesi lain.")
+        }
+
+        val oldSnap = runCatching {
+            withTimeout(7_000L) { oldRef.get(Source.SERVER).await() }
+        }.getOrElse {
+            oldRef.get().await()
+        }
+        val baseSession = updatedSession
+            ?: oldSnap.toObject(AttendanceSession::class.java)
+            ?: throw IllegalStateException("Sesi lama tidak ditemukan.")
+        val cleanDate = DateUtils.formatDdMmYyyy(baseSession.date.trim().ifBlank { DateUtils.todayDdMmYyyy() }).take(30)
+        val cleanTopic = baseSession.topic.trim().ifBlank { "Latihan Rutin" }.take(160)
+        val finalSession = baseSession.copy(
+            id = newCode,
+            userId = uid,
+            date = cleanDate,
+            topic = cleanTopic
+        )
+
+        val oldRecordsDocs = runCatching {
+            withTimeout(8_000L) {
+                userDoc(uid).collection("attendanceRecords")
+                    .whereEqualTo("sessionId", oldSessionId)
+                    .get(Source.SERVER)
+                    .await()
+            }.documents
+        }.getOrElse {
+            runCatching {
+                userDoc(uid).collection("attendanceRecords")
+                    .whereEqualTo("sessionId", oldSessionId)
+                    .get()
+                    .await()
+            }.getOrNull()?.documents.orEmpty()
+        }
+
+        val mergedRecords = buildList {
+            val seenMembers = mutableSetOf<String>()
+            explicitEntries.orEmpty().forEach { rec ->
+                val mId = rec.memberId.trim()
+                if (mId.isNotBlank() && seenMembers.add(mId)) {
+                    add(rec.copy(id = "${newCode}_${mId}", userId = uid, sessionId = newCode, memberId = mId, date = cleanDate))
+                }
+            }
+            oldRecordsDocs.forEach { doc ->
+                val existingRec = doc.toObject(AttendanceRecord::class.java) ?: return@forEach
+                val mId = existingRec.memberId.trim()
+                if (mId.isNotBlank() && seenMembers.add(mId)) {
+                    add(existingRec.copy(id = "${newCode}_${mId}", userId = uid, sessionId = newCode, memberId = mId, date = cleanDate))
+                }
+            }
+        }
+
+        newRef.set(finalSession.toCreateMap(uid)).await()
+
+        mergedRecords.chunked(250).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { rec ->
+                val recRef = userDoc(uid).collection("attendanceRecords").document(rec.id)
+                batch.set(recRef, rec.toCreateMap(uid))
+            }
+            batch.commit().await()
+        }
+
+        oldRecordsDocs.chunked(300).forEach { chunk ->
+            val delBatch = db.batch()
+            chunk.forEach { delBatch.delete(it.reference) }
+            delBatch.commit().await()
+        }
+        if (oldSnap.exists()) {
+            oldRef.delete().await()
+        }
+        return finalSession
+    }
+
+    suspend fun renameAttendanceSession(
+        oldSessionId: String,
+        newRawCode: String,
+        updatedSession: AttendanceSession? = null
+    ): Result<AttendanceSession> {
+        val cleanOldId = oldSessionId.trim()
+        return try {
+            val uid = requireUserId()
+            require(cleanOldId.isNotBlank()) { "ID sesi asal kosong." }
+            val newCode = validateOptionalSessionCode(newRawCode)
+            require(newCode.length >= 3) { "Kode sesi manual minimal 3 karakter (huruf, angka, _ atau -)." }
+            if (newCode == cleanOldId) {
+                val curSnap = userDoc(uid).collection("attendanceSessions").document(cleanOldId).get().await()
+                val cur = curSnap.toObject(AttendanceSession::class.java)?.copy(id = cleanOldId)
+                    ?: updatedSession?.copy(id = cleanOldId)
+                    ?: throw IllegalStateException("Sesi tidak ditemukan.")
+                return Result.success(cur)
+            }
+            Result.success(renameAttendanceSessionInternal(uid, cleanOldId, newCode, updatedSession))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/attendanceSessions/$cleanOldId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteAttendanceSession(sessionId: String): Result<Unit> {
         return try {
             val uid = requireUserId()
@@ -1337,19 +1521,42 @@ class BaristamaRepository(
         }
     }
 
-    suspend fun ensureOrCreateAttendanceSession(session: AttendanceSession): Result<String> {
+    suspend fun ensureOrCreateAttendanceSession(
+        session: AttendanceSession,
+        desiredSessionCode: String = ""
+    ): Result<String> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/attendanceSessions"
         return try {
             val uid = requireUserId()
             require(session.topic.trim().length >= 2) { "Materi latihan wajib diisi" }
             require(session.date.trim().length >= 4) { "Tanggal wajib diisi" }
-            val sessionRef = if (session.id.isBlank()) {
-                userDoc(uid).collection("attendanceSessions").document()
-            } else {
-                userDoc(uid).collection("attendanceSessions").document(session.id)
+            val cleanCustomCode = validateOptionalSessionCode(desiredSessionCode)
+            val existingId = session.id.trim()
+            if (existingId.isNotBlank() && cleanCustomCode.isNotBlank() && cleanCustomCode != existingId) {
+                val renamed = renameAttendanceSessionInternal(uid, existingId, cleanCustomCode, session)
+                return Result.success(renamed.id)
+            }
+            val sessionRef = when {
+                existingId.isNotBlank() -> userDoc(uid).collection("attendanceSessions").document(existingId)
+                cleanCustomCode.isNotBlank() -> userDoc(uid).collection("attendanceSessions").document(cleanCustomCode)
+                else -> userDoc(uid).collection("attendanceSessions").document()
             }
             path = sessionRef.path
-            if (session.id.isBlank()) {
+            val exists = if (existingId.isBlank() && cleanCustomCode.isBlank()) {
+                false
+            } else {
+                runCatching {
+                    withTimeout(7_000L) { sessionRef.get(Source.SERVER).await() }.exists()
+                }.getOrElse {
+                    runCatching { sessionRef.get().await().exists() }.getOrDefault(false)
+                }
+            }
+            if (existingId.isBlank() && cleanCustomCode.isNotBlank() && exists) {
+                throw IllegalArgumentException(
+                    "Kode sesi \"$cleanCustomCode\" sudah digunakan oleh sesi lain."
+                )
+            }
+            if (!exists) {
                 sessionRef.set(session.toCreateMap(uid)).await()
             } else {
                 sessionRef.update(session.toUpdateMap()).await()
@@ -1370,20 +1577,35 @@ class BaristamaRepository(
         sessionId: String,
         sessionDate: String
     ): Result<Boolean> {
-        val uid = auth.currentUser?.uid ?: hostUserId.trim()
+        val uid = hostUserId.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
         if (uid.isBlank() || memberId.isBlank()) {
             return Result.failure(IllegalStateException("Akun siswa belum tertaut ke data anggota KTA."))
         }
-        if (sessionId.isBlank()) {
+        val cleanInput = sanitizeSessionCode(sessionId)
+        if (cleanInput.length < 3) {
             return Result.failure(IllegalArgumentException("Kode sesi presensi tidak valid."))
         }
-        val recId = "${sessionId}_${memberId}"
-        val path = "users/$uid/attendanceRecords/$recId"
+        var path = "users/$uid/attendanceRecords/${cleanInput}_${memberId}"
         return try {
-            val sessionSnap = userDoc(uid).collection("attendanceSessions").document(sessionId).get().await()
-            if (!sessionSnap.exists()) {
-                return Result.failure(IllegalStateException("QR presensi tidak ditemukan atau sesi latihan telah ditutup."))
+            val candidates = listOf(cleanInput, cleanInput.uppercase(), cleanInput.lowercase()).distinct()
+            var sessionSnap: DocumentSnapshot? = null
+            for (cand in candidates) {
+                val snap = runCatching {
+                    withTimeout(7_000L) { userDoc(uid).collection("attendanceSessions").document(cand).get(Source.SERVER).await() }
+                }.getOrElse {
+                    userDoc(uid).collection("attendanceSessions").document(cand).get().await()
+                }
+                if (snap.exists()) {
+                    sessionSnap = snap
+                    break
+                }
             }
+            if (sessionSnap == null || !sessionSnap.exists()) {
+                return Result.failure(IllegalStateException("Kode atau QR presensi tidak ditemukan atau sesi latihan telah ditutup."))
+            }
+            val resolvedSessionId = sessionSnap.id
+            val recId = "${resolvedSessionId}_${memberId}"
+            path = "users/$uid/attendanceRecords/$recId"
             val resolvedDate = DateUtils.formatDdMmYyyy(
                 sessionSnap.getString("date").orEmpty().ifBlank { sessionDate.ifBlank { DateUtils.todayDdMmYyyy() } }
             )
@@ -1393,7 +1615,7 @@ class BaristamaRepository(
                 return Result.success(false)
             }
             val rec = AttendanceRecord(
-                sessionId = sessionId,
+                sessionId = resolvedSessionId,
                 memberId = memberId,
                 date = resolvedDate,
                 status = AttendanceStatus.HADIR.name,
@@ -1565,7 +1787,7 @@ class BaristamaRepository(
         hostUserId: String,
         material: LearningMaterial
     ): Result<ByteArray> {
-        val uid = auth.currentUser?.uid ?: hostUserId.trim()
+        val uid = hostUserId.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
         return try {
             if (material.pdfData.isNotBlank()) {
                 val decoded = withContext(Dispatchers.IO) {
@@ -1674,7 +1896,7 @@ class BaristamaRepository(
     suspend fun deleteQuizQuestion(id: String): Result<Unit> = deleteDoc("quizQuestions", id)
 
     suspend fun saveQuizAttempt(attempt: QuizAttempt, hostUidOverride: String = ""): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: hostUidOverride.trim()
+        val uid = hostUidOverride.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
         if (uid.isBlank()) return Result.failure(IllegalStateException("Workspace belum terhubung."))
         val docRef = userDoc(uid).collection("quizAttempts").document()
         return try {

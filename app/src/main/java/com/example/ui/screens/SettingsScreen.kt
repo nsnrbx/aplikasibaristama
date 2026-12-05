@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,7 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
@@ -43,10 +48,12 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,11 +66,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -504,9 +513,23 @@ fun SettingsScreen(
                                                 )
                                                 if (linked != null) {
                                                     Text(
-                                                        text = "Terhubung: ${linked.nia} (${linked.regu})",
+                                                        text = "Sinkron Absensi & KTA • NIA ${linked.nia} (${linked.regu})",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = primaryColor
+                                                        color = primaryColor,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                } else if (acc.appRole == AppRole.ANGGOTA) {
+                                                    Text(
+                                                        text = "Belum tertaut ke data anggota — ketuk Edit untuk sinkron absensi",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.error,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = "Akses Pembina",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
@@ -523,7 +546,8 @@ fun SettingsScreen(
                                             ) {
                                                 Switch(
                                                     checked = acc.active,
-                                                    onCheckedChange = { viewModel.toggleStaffAccountActive(acc) }
+                                                    onCheckedChange = { viewModel.toggleStaffAccountActive(acc) },
+                                                    modifier = Modifier.testTag("settings_toggle_staff_${acc.id}")
                                                 )
                                                 Text(
                                                     text = if (acc.active) "Aktif" else "Nonaktif",
@@ -532,13 +556,23 @@ fun SettingsScreen(
                                                 )
                                             }
                                             Row {
-                                                IconButton(onClick = {
-                                                    editingAccount = acc
-                                                    showAccountDialog = true
-                                                }) {
+                                                IconButton(
+                                                    onClick = {
+                                                        editingAccount = acc
+                                                        showAccountDialog = true
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .testTag("settings_edit_staff_${acc.id}")
+                                                ) {
                                                     Icon(Icons.Rounded.Edit, contentDescription = "Edit Akun")
                                                 }
-                                                IconButton(onClick = { pendingDeleteStaffAccount = acc }) {
+                                                IconButton(
+                                                    onClick = { pendingDeleteStaffAccount = acc },
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .testTag("settings_delete_staff_${acc.id}")
+                                                ) {
                                                     Icon(Icons.Rounded.Delete, contentDescription = "Hapus Akun", tint = MaterialTheme.colorScheme.error)
                                                 }
                                             }
@@ -1203,24 +1237,38 @@ fun StaffAccountDialog(
     onDismiss: () -> Unit,
     onSave: (StaffAccount) -> Unit
 ) {
-    var username by remember(initial?.id, initial?.linkedMemberId, initial?.username) {
+    val stateKey = remember(
+        initial?.id,
+        initial?.username,
+        initial?.pinCode,
+        initial?.fullName,
+        initial?.role,
+        initial?.linkedMemberId,
+        initial?.active
+    ) {
+        "${initial?.id.orEmpty()}|${initial?.username.orEmpty()}|${initial?.pinCode.orEmpty()}|${initial?.fullName.orEmpty()}|${initial?.role.orEmpty()}|${initial?.linkedMemberId.orEmpty()}|${initial?.active ?: true}"
+    }
+
+    var username by remember(stateKey) {
         mutableStateOf((initial?.username ?: "").trim().filterNot { it.isWhitespace() }.removePrefix("@"))
     }
-    var fullName by remember(initial?.id, initial?.linkedMemberId, initial?.fullName) {
+    var fullName by remember(stateKey) {
         mutableStateOf(initial?.fullName ?: "")
     }
-    var pinCode by remember(initial?.id, initial?.linkedMemberId, initial?.pinCode) {
+    var pinCode by remember(stateKey) {
         mutableStateOf(initial?.pinCode ?: "")
     }
-    var roleName by remember(initial?.id, initial?.linkedMemberId, initial?.role) {
+    var roleName by remember(stateKey) {
         mutableStateOf(initial?.appRole?.name ?: AppRole.ANGGOTA.name)
     }
-    var linkedMemberId by remember(initial?.id, initial?.linkedMemberId) {
+    var linkedMemberId by remember(stateKey) {
         mutableStateOf(initial?.linkedMemberId ?: "")
     }
-    var active by remember(initial?.id, initial?.linkedMemberId, initial?.active) {
+    var active by remember(stateKey) {
         mutableStateOf(initial?.active ?: true)
     }
+    var showMemberPicker by remember { mutableStateOf(false) }
+    var memberSearchQuery by remember { mutableStateOf("") }
 
     val cleanUsername = username.trim().filterNot { it.isWhitespace() }.removePrefix("@")
     val cleanPin = pinCode.trim().filter { it.isLetterOrDigit() }
@@ -1240,27 +1288,37 @@ fun StaffAccountDialog(
     }
     val isDuplicateUsername = duplicateOwner != null
 
-    val memberOptions = listOf("Tidak Terhubung") + members.map { "${it.fullName} (${it.nia})" }
-    val selectedMemberLabel = members.firstOrNull { it.id == linkedMemberId }
-        ?.let { "${it.fullName} (${it.nia})" }
-        ?: "Tidak Terhubung"
+    val linkedMember = remember(members, linkedMemberId) {
+        if (linkedMemberId.isBlank()) null else members.firstOrNull { it.id == linkedMemberId }
+    }
+
+    val validationHint = when {
+        fullName.trim().length < 2 -> "Isi nama lengkap minimal 2 huruf."
+        cleanUsername.length < 2 -> "Isi username minimal 2 karakter (tanpa spasi)."
+        isDuplicateUsername -> "Username sudah dipakai akun lain."
+        cleanPin.length < 4 -> "PIN login minimal 4 karakter."
+        else -> null
+    }
+    val canSave = validationHint == null
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (editingId.isBlank()) "Buat Akun Login (Username & PIN)" else "Edit Akun Login") },
+        title = { Text(if (editingId.isBlank()) "Buat Akun Login (Username & PIN)" else "Edit & Sinkronkan Akun PIN") },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = { fullName = it },
                     label = { Text("Nama Lengkap") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_dialog_fullname_input")
                 )
                 OutlinedTextField(
                     value = username,
@@ -1282,7 +1340,9 @@ fun StaffAccountDialog(
                     },
                     isError = isDuplicateUsername,
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_dialog_username_input")
                 )
                 OutlinedTextField(
                     value = pinCode,
@@ -1290,27 +1350,313 @@ fun StaffAccountDialog(
                     label = { Text("PIN Login (minimal 4 karakter)") },
                     supportingText = { Text("Boleh angka atau huruf tanpa spasi.") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_dialog_pin_input")
                 )
-                SimpleDropdownField(
-                    label = "Peran Hak Akses",
-                    value = roleName,
-                    options = listOf(AppRole.ANGGOTA.name, AppRole.PEMBINA.name),
-                    onSelected = { roleName = it }
-                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Peran Hak Akses",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = roleName == AppRole.ANGGOTA.name,
+                            onClick = { roleName = AppRole.ANGGOTA.name },
+                            label = { Text("Anggota (Siswa)") },
+                            leadingIcon = if (roleName == AppRole.ANGGOTA.name) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("staff_dialog_role_anggota")
+                        )
+                        FilterChip(
+                            selected = roleName == AppRole.PEMBINA.name,
+                            onClick = { roleName = AppRole.PEMBINA.name },
+                            label = { Text("Pembina") },
+                            leadingIcon = if (roleName == AppRole.PEMBINA.name) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("staff_dialog_role_pembina")
+                        )
+                    }
+                }
+
                 if (members.isNotEmpty()) {
-                    SimpleDropdownField(
-                        label = "Hubungkan ke Data Anggota",
-                        value = selectedMemberLabel,
-                        options = memberOptions,
-                        onSelected = { label ->
-                            if (label == "Tidak Terhubung") {
-                                linkedMemberId = ""
-                            } else {
-                                val matched = members.firstOrNull { "${it.fullName} (${it.nia})" == label }
-                                linkedMemberId = matched?.id.orEmpty()
-                                if (matched != null) {
-                                    if (fullName.isBlank()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Hubungkan ke Data Anggota (Absensi & KTA)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedCard(
+                            onClick = {
+                                memberSearchQuery = ""
+                                showMemberPicker = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (linkedMember != null) Color(0xFF16A34A)
+                                else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("staff_dialog_pick_member")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Badge,
+                                    contentDescription = null,
+                                    tint = if (linkedMember != null) Color(0xFF16A34A) else MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = linkedMember?.fullName ?: "Tidak Terhubung (Ketuk untuk pilih siswa)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = linkedMember?.let {
+                                            "NIA ${it.nia} • ${it.className} • ${it.regu}"
+                                        } ?: "Wajib dipilih untuk akun Anggota agar absensi sinkron",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = if (linkedMember != null) "Ubah" else "Pilih",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        if (linkedMember != null) {
+                            Surface(
+                                color = Color(0xFF16A34A).copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = Color(0xFF16A34A),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Tersinkron ke Absensi & KTA: ${linkedMember.fullName} (${linkedMember.nia})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF16A34A),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        } else if (roleName == AppRole.ANGGOTA.name) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Belum tertaut ke anggota — pilih siswa di atas agar absensi sinkron",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Akun Aktif (Izinkan Login)", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = active,
+                        onCheckedChange = { active = it },
+                        modifier = Modifier.testTag("staff_dialog_active_switch")
+                    )
+                }
+
+                if (validationHint != null) {
+                    Text(
+                        text = validationHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        (initial ?: StaffAccount()).copy(
+                            username = cleanUsername,
+                            fullName = fullName.trim(),
+                            pinCode = cleanPin,
+                            role = roleName,
+                            linkedMemberId = linkedMemberId,
+                            active = active
+                        )
+                    )
+                },
+                enabled = canSave,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("staff_dialog_save_button")
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("staff_dialog_cancel_button")
+            ) {
+                Text("Batal")
+            }
+        }
+    )
+
+    if (showMemberPicker) {
+        val filteredRoster = remember(members, memberSearchQuery) {
+            val q = memberSearchQuery.trim()
+            val sorted = members.sortedBy { it.fullName.lowercase() }
+            if (q.isBlank()) sorted
+            else sorted.filter { m ->
+                m.fullName.contains(q, ignoreCase = true) ||
+                    m.nia.contains(q, ignoreCase = true) ||
+                    m.regu.contains(q, ignoreCase = true) ||
+                    m.className.contains(q, ignoreCase = true)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showMemberPicker = false },
+            title = { Text("Pilih Siswa (Sinkron Absensi & KTA)") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = memberSearchQuery,
+                        onValueChange = { memberSearchQuery = it },
+                        label = { Text("Cari nama, NIA, atau kelas...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (memberSearchQuery.isNotBlank()) {
+                                IconButton(onClick = { memberSearchQuery = "" }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Bersihkan pencarian")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("staff_dialog_member_search_input")
+                    )
+
+                    Surface(
+                        onClick = {
+                            linkedMemberId = ""
+                            showMemberPicker = false
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (linkedMemberId.isBlank()) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (linkedMemberId.isBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("staff_dialog_unlink_member")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Tidak Terhubung",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (linkedMemberId.isBlank()) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Dipilih", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredRoster, key = { it.id }) { matched ->
+                            val isSelected = matched.id == linkedMemberId
+                            Surface(
+                                onClick = {
+                                    val previousLinkedName = members.firstOrNull { it.id == linkedMemberId }?.fullName
+                                    linkedMemberId = matched.id
+                                    if (fullName.isBlank() ||
+                                        (!previousLinkedName.isNullOrBlank() &&
+                                            fullName.trim().equals(previousLinkedName.trim(), ignoreCase = true))
+                                    ) {
                                         fullName = matched.fullName
                                     }
                                     if (username.isBlank()) {
@@ -1331,45 +1677,71 @@ fun StaffAccountDialog(
                                             "${base.take(9)}$suffix"
                                         }
                                     }
+                                    if (pinCode.isBlank()) {
+                                        pinCode = matched.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1')
+                                    }
+                                    showMemberPicker = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("staff_dialog_member_option_${matched.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = matched.fullName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "NIA ${matched.nia} • ${matched.className} • ${matched.regu}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = "Dipilih",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }
-                    )
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showMemberPicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Akun Aktif", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = active, onCheckedChange = { active = it })
+                    Text("Tutup")
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(
-                        (initial ?: StaffAccount()).copy(
-                            username = cleanUsername,
-                            fullName = fullName.trim(),
-                            pinCode = cleanPin,
-                            role = roleName,
-                            linkedMemberId = linkedMemberId,
-                            active = active
-                        )
-                    )
-                },
-                enabled = !isDuplicateUsername &&
-                    cleanUsername.length >= 2 &&
-                    fullName.trim().length >= 2 &&
-                    cleanPin.length >= 4
-            ) {
-                Text("Simpan")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
-        }
-    )
+        )
+    }
 }

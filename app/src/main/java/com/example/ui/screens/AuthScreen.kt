@@ -119,6 +119,7 @@ import kotlinx.coroutines.launch
 fun AuthScreen(
     initialAdminMode: Boolean = false,
     allowAutoGoogleSignIn: Boolean = true,
+    initialErrorMessage: String? = null,
     onConfigImported: (BaristamaAppConfig) -> Unit = {},
     onAdminGoogleSuccess: () -> Unit,
     onMemberPinSuccess: (OnlineMemberSession) -> Unit
@@ -136,7 +137,7 @@ fun AuthScreen(
     // Admin Google Sign-In is opened exclusively via the compact top-right Admin tab.
     var isAdminPortal by remember(initialAdminMode) { mutableStateOf(initialAdminMode) }
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember(initialErrorMessage) { mutableStateOf(initialErrorMessage) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
 
     val initialSavedLogin = remember { portalCache.loadSavedLogin() }
@@ -542,22 +543,8 @@ fun AuthScreen(
                                                     errorMessage = "Akun \"${outcome.fullName}\" sedang dinonaktifkan oleh Admin. Hubungi Pembina/Admin Gudep."
                                                 }
                                                 MemberLoginOutcome.NotFound -> {
-                                                    val localMatched = portalCache.authenticateMember(cleanUser, cleanPin)
-                                                    val fallbackHostUid = localMatched?.userId?.ifBlank { portalCache.load().hostUserId }.orEmpty()
-                                                    if (localMatched != null && fallbackHostUid.isNotBlank()) {
-                                                        portalCache.saveMemberLogin(
-                                                            username = localMatched.username.ifBlank { cleanUser.removePrefix("@") },
-                                                            pin = localMatched.pinCode.ifBlank { cleanPin },
-                                                            hostUserId = fallbackHostUid,
-                                                            remember = rememberLogin,
-                                                            autoRestore = rememberLogin
-                                                        )
-                                                        isLoading = false
-                                                        onMemberPinSuccess(OnlineMemberSession(localMatched, fallbackHostUid))
-                                                    } else {
-                                                        isLoading = false
-                                                        errorMessage = "Username atau PIN tidak sesuai atau belum terdaftar. Pastikan penulisan username (tanpa spasi) dan PIN dari Admin sudah benar."
-                                                    }
+                                                    isLoading = false
+                                                    errorMessage = "Username atau PIN tidak sesuai, sudah diubah, atau belum terdaftar. Pastikan penulisan username (tanpa spasi) dan PIN terbaru dari Admin sudah benar."
                                                 }
                                                 null -> {
                                                     val localMatched = portalCache.authenticateMember(cleanUser, cleanPin)

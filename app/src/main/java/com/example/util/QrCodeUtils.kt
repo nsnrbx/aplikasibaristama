@@ -24,12 +24,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -100,7 +106,7 @@ fun parseAttendanceSessionQrPayload(raw: String): AttendanceSessionQrPayload? {
         if (sessionId.isBlank()) return null
         return AttendanceSessionQrPayload(hostUserId = hostUid, sessionId = sessionId, date = date)
     }
-    if (clean.length >= 4 && !clean.contains(" ") && !clean.startsWith("BARISTAMA:")) {
+    if (clean.length >= 3 && !clean.contains(" ") && !clean.startsWith("BARISTAMA:")) {
         return AttendanceSessionQrPayload(hostUserId = "", sessionId = clean, date = DateUtils.todayDdMmYyyy())
     }
     return null
@@ -180,15 +186,22 @@ fun AdminPrintableQrDialog(
     qrPayload: String,
     onPrintNow: () -> Unit,
     onExportPdf: () -> Unit,
+    onUpdateSessionCode: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    var editingCode by remember(session.id) { mutableStateOf(false) }
+    var draftCode by remember(session.id) { mutableStateOf(session.id) }
+    val sanitizedDraft = draftCode.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Poster QR Presensi Latihan") },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -214,7 +227,7 @@ fun AdminPrintableQrDialog(
                         content = qrPayload,
                         contentDescription = "Poster QR Presensi ${session.topic}",
                         modifier = Modifier
-                            .size(210.dp)
+                            .size(200.dp)
                             .padding(12.dp)
                     )
                 }
@@ -225,6 +238,75 @@ fun AdminPrintableQrDialog(
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
                 )
+                if (onUpdateSessionCode != null) {
+                    if (!editingCode) {
+                        OutlinedButton(
+                            onClick = {
+                                draftCode = session.id
+                                editingCode = true
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("edit_qr_session_code_button")
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Sunting Kode Sesi Manual")
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = draftCode,
+                                onValueChange = { raw ->
+                                    draftCode = raw.filter { ch ->
+                                        ch.isLetterOrDigit() || ch == '_' || ch == '-'
+                                    }.take(40)
+                                },
+                                label = { Text("Kode Sesi Baru (min. 3 karakter)") },
+                                placeholder = { Text("Contoh: LATIHAN-SABTU-1") },
+                                supportingText = { Text("Gunakan huruf, angka, '-' atau '_' tanpa spasi.") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("qr_session_code_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(
+                                    onClick = { editingCode = false },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Batal")
+                                }
+                                Button(
+                                    onClick = {
+                                        onUpdateSessionCode(sanitizedDraft)
+                                        editingCode = false
+                                    },
+                                    enabled = sanitizedDraft.length >= 3 && sanitizedDraft != session.id,
+                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("save_qr_session_code_button")
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Simpan Kode")
+                                }
+                            }
+                        }
+                    }
+                }
                 Text(
                     text = "Tempel poster QR ini agar siswa bisa langsung scan presensi dari HP masing-masing.",
                     style = MaterialTheme.typography.bodySmall,
@@ -237,7 +319,9 @@ fun AdminPrintableQrDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onExportPdf,
-                    modifier = Modifier.testTag("export_qr_poster_pdf_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("export_qr_poster_pdf_button")
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -246,7 +330,9 @@ fun AdminPrintableQrDialog(
                 Button(
                     onClick = onPrintNow,
                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                    modifier = Modifier.testTag("print_qr_poster_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("print_qr_poster_button")
                 ) {
                     Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -255,7 +341,10 @@ fun AdminPrintableQrDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Tutup")
             }
         }

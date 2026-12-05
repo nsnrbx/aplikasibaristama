@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.BaristamaRepository
+import com.example.data.firebase.MemberLoginOutcome
 import com.example.data.local.CachedPortalSnapshot
 import com.example.data.local.LocalPortalCache
 import com.example.data.model.Achievement
@@ -26,6 +27,7 @@ import com.example.data.model.StaffAccount
 import com.example.util.DateUtils
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -87,6 +90,9 @@ class BaristamaViewModel(
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _sessionInvalidatedMessage = MutableStateFlow<String?>(null)
+    val sessionInvalidatedMessage: StateFlow<String?> = _sessionInvalidatedMessage.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -149,10 +155,13 @@ class BaristamaViewModel(
         cacheSelector = { it.staffAccounts },
         onSync = { snap, list -> snap.copy(hostUserId = currentUserId, hostAdminName = userDisplayName, staffAccounts = list) }
     )
+    @OptIn(ExperimentalCoroutinesApi::class)
     val membersState = if (isMemberPinSession) {
-        repository.observeSingleMember(currentUserId, initialPinAccount?.linkedMemberId.orEmpty()).toSafeStateFlow(
+        _linkedMemberId.flatMapLatest { mId ->
+            repository.observeSingleMember(currentUserId, mId)
+        }.toSafeStateFlow(
             tag = "profil anggota",
-            allowOnlineRead = currentUserId.isNotBlank() && !initialPinAccount?.linkedMemberId.isNullOrBlank(),
+            allowOnlineRead = currentUserId.isNotBlank(),
             cacheSelector = { it.members },
             onSync = { snap, list ->
                 if (list.isEmpty()) snap
@@ -280,6 +289,31 @@ class BaristamaViewModel(
                     _isBusy.value = false
                 }
             }
+        } else if (isMemberPinSession && initialPinAccount != null && currentUserId.isNotBlank()) {
+            viewModelScope.launch {
+                repository.authenticateMemberOnline(initialPinAccount.username, initialPinAccount.pinCode)
+                    .onSuccess { outcome ->
+                        when (outcome) {
+                            is MemberLoginOutcome.Success -> {
+                                val fresh = outcome.session.account
+                                _linkedMemberId.value = fresh.linkedMemberId
+                                _activeRole.value = fresh.appRole
+                                _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
+                                portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                            }
+                            is MemberLoginOutcome.Inactive -> {
+                                portalCache.setAutoRestoreSession(false)
+                                _sessionInvalidatedMessage.value =
+                                    "Akun \"${outcome.fullName}\" sedang dinonaktifkan oleh Admin."
+                            }
+                            MemberLoginOutcome.NotFound -> {
+                                portalCache.setAutoRestoreSession(false)
+                                _sessionInvalidatedMessage.value =
+                                    "Username atau PIN akun Anda telah diubah atau dihapus oleh Admin. Silakan masuk ulang."
+                            }
+                        }
+                    }
+            }
         }
     }
 
@@ -330,6 +364,7 @@ class BaristamaViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
+                repository.purgeOrphanedStudentRecords()
                 repository.syncAllMemberLoginsForUser(currentUserId)
                     .onSuccess { count ->
                         _feedbackMessage.value = if (count > 0) {
@@ -358,15 +393,23 @@ class BaristamaViewModel(
         val liveAccounts = ((staffAccountsState.value as? UiState.Success)?.data
             ?: _cachedSnapshot.value.staffAccounts)
             .filter { it.id.isNotBlank() }
+        val liveMembers = ((membersState.value as? UiState.Success)?.data
+            ?: _cachedSnapshot.value.members)
 
-        val autoLinkedId = if (account.appRole == AppRole.ANGGOTA && account.linkedMemberId.isBlank()) {
-            val cleanNameNorm = cleanName.replace(Regex("\\s+"), " ")
-            _cachedSnapshot.value.members.firstOrNull {
-                it.fullName.trim().replace(Regex("\\s+"), " ").equals(cleanNameNorm, ignoreCase = true) ||
-                    it.nia.trim().equals(cleanUser, ignoreCase = true)
-            }?.id.orEmpty()
+        val requestedLinkedId = account.linkedMemberId.trim()
+        val linkedStillExists = requestedLinkedId.isNotBlank() && liveMembers.any { it.id == requestedLinkedId }
+        val autoLinkedId = if (account.appRole == AppRole.ANGGOTA) {
+            if (linkedStillExists) {
+                requestedLinkedId
+            } else {
+                val cleanNameNorm = cleanName.replace(Regex("\\s+"), " ")
+                liveMembers.firstOrNull {
+                    it.fullName.trim().replace(Regex("\\s+"), " ").equals(cleanNameNorm, ignoreCase = true) ||
+                        it.nia.trim().equals(cleanUser, ignoreCase = true)
+                }?.id.orEmpty()
+            }
         } else {
-            account.linkedMemberId.trim()
+            if (linkedStillExists) requestedLinkedId else ""
         }
 
         val resolvedId = account.id.trim().ifBlank {
@@ -407,7 +450,7 @@ class BaristamaViewModel(
                             }
                             snap.copy(staffAccounts = cleaned + savedAcc)
                         }
-                        _feedbackMessage.value = "Akun login \"$cleanUser\" berhasil disimpan & siap digunakan online!"
+                        _feedbackMessage.value = "Akun login \"$cleanUser\" berhasil disimpan & disinkronkan!"
                     }
                     .onFailure { err ->
                         _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan akun login."
@@ -428,11 +471,17 @@ class BaristamaViewModel(
             _isBusy.value = true
             try {
                 repository.saveStaffAccount(toggled)
-                    .onSuccess {
-                        _feedbackMessage.value = if (toggled.active) {
-                            "Akun @${toggled.username} diaktifkan & siap login!"
+                    .onSuccess { savedAcc ->
+                        updatePortalSnapshot { snap ->
+                            val cleaned = snap.staffAccounts.filterNot {
+                                it.id.isBlank() || it.id == savedAcc.id
+                            }
+                            snap.copy(staffAccounts = cleaned + savedAcc)
+                        }
+                        _feedbackMessage.value = if (savedAcc.active) {
+                            "Akun @${savedAcc.username} diaktifkan & siap login!"
                         } else {
-                            "Akun @${toggled.username} dinonaktifkan."
+                            "Akun @${savedAcc.username} dinonaktifkan."
                         }
                     }
                     .onFailure { err ->
@@ -460,10 +509,23 @@ class BaristamaViewModel(
             return
         }
         updatePortalSnapshot { snap ->
+            val target = snap.members.firstOrNull { it.id == id }
+            val targetNameNorm = target?.fullName?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+            val targetNia = target?.nia?.trim().orEmpty()
             snap.copy(
                 members = snap.members.filterNot { it.id == id },
-                staffAccounts = snap.staffAccounts.filterNot { it.linkedMemberId == id },
-                records = snap.records.filterNot { it.memberId == id }
+                staffAccounts = snap.staffAccounts.filterNot { acc ->
+                    acc.linkedMemberId == id || (
+                        acc.linkedMemberId.isBlank() &&
+                            acc.appRole == AppRole.ANGGOTA &&
+                            ((targetNameNorm.isNotBlank() &&
+                                acc.fullName.trim().replace(Regex("\\s+"), " ").equals(targetNameNorm, ignoreCase = true)) ||
+                                (targetNia.isNotBlank() &&
+                                    repository.normalizeMemberUsername(acc.username).equals(targetNia, ignoreCase = true)))
+                        )
+                },
+                records = snap.records.filterNot { it.memberId == id },
+                assessments = snap.assessments.filterNot { it.memberId == id }
             )
         }
         runMutation("Data anggota, presensi, dan akun PIN terkait berhasil dihapus") {
@@ -605,7 +667,13 @@ class BaristamaViewModel(
         }
     }
 
-    fun saveAttendanceSession(session: AttendanceSession, records: List<AttendanceRecord>) {
+    fun sanitizeSessionCode(raw: String): String = repository.sanitizeSessionCode(raw)
+
+    fun saveAttendanceSession(
+        session: AttendanceSession,
+        records: List<AttendanceRecord>,
+        desiredSessionCode: String = ""
+    ) {
         if (currentUserId.isBlank()) {
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
             return
@@ -613,8 +681,9 @@ class BaristamaViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                repository.saveAttendanceSessionAndRecords(session, records)
+                repository.saveAttendanceSessionAndRecords(session, records, desiredSessionCode)
                     .onSuccess { savedSessionId ->
+                        val oldId = session.id.trim()
                         val savedSession = session.copy(
                             id = savedSessionId,
                             userId = currentUserId,
@@ -622,15 +691,19 @@ class BaristamaViewModel(
                         )
                         val savedRecords = records.map { rec ->
                             rec.copy(
-                                id = rec.id.ifBlank { "${savedSessionId}_${rec.memberId}" },
+                                id = "${savedSessionId}_${rec.memberId}",
                                 userId = currentUserId,
                                 sessionId = savedSessionId,
                                 date = savedSession.date
                             )
                         }
                         updatePortalSnapshot { snap ->
-                            val updatedSessions = (snap.sessions.filterNot { it.id == savedSessionId } + savedSession)
-                            val updatedRecords = (snap.records.filterNot { it.sessionId == savedSessionId } + savedRecords)
+                            val updatedSessions = snap.sessions.filterNot {
+                                it.id == savedSessionId || (oldId.isNotBlank() && it.id == oldId)
+                            } + savedSession
+                            val updatedRecords = snap.records.filterNot {
+                                it.sessionId == savedSessionId || (oldId.isNotBlank() && it.sessionId == oldId)
+                            } + savedRecords
                             snap.copy(sessions = updatedSessions, records = updatedRecords)
                         }
                         _feedbackMessage.value = "Absensi latihan & rekap (${savedRecords.size} anggota) berhasil disimpan!"
@@ -646,6 +719,7 @@ class BaristamaViewModel(
 
     fun createOrGetAttendanceSessionForQr(
         session: AttendanceSession,
+        desiredSessionCode: String = "",
         onReady: (AttendanceSession) -> Unit
     ) {
         if (currentUserId.isBlank()) {
@@ -655,12 +729,66 @@ class BaristamaViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                repository.ensureOrCreateAttendanceSession(session)
+                repository.ensureOrCreateAttendanceSession(session, desiredSessionCode)
                     .onSuccess { sessionId ->
-                        onReady(session.copy(id = sessionId, userId = currentUserId))
+                        val oldId = session.id.trim()
+                        val ready = session.copy(id = sessionId, userId = currentUserId)
+                        updatePortalSnapshot { snap ->
+                            val updatedSessions = snap.sessions.filterNot {
+                                it.id == sessionId || (oldId.isNotBlank() && it.id == oldId)
+                            } + ready
+                            val updatedRecords = if (oldId.isNotBlank() && oldId != sessionId) {
+                                snap.records.map { rec ->
+                                    if (rec.sessionId == oldId) rec.copy(id = "${sessionId}_${rec.memberId}", sessionId = sessionId) else rec
+                                }
+                            } else {
+                                snap.records
+                            }
+                            snap.copy(sessions = updatedSessions, records = updatedRecords)
+                        }
+                        onReady(ready)
                     }
                     .onFailure { err ->
                         _feedbackMessage.value = err.localizedMessage ?: "Gagal menyiapkan QR absensi."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun renameAttendanceSession(
+        oldSessionId: String,
+        newRawCode: String,
+        onSuccess: (AttendanceSession) -> Unit = {}
+    ) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Sesi Admin diperlukan untuk menyunting kode sesi."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.renameAttendanceSession(oldSessionId, newRawCode)
+                    .onSuccess { renamed ->
+                        updatePortalSnapshot { snap ->
+                            val updatedSessions = snap.sessions.filterNot {
+                                it.id == oldSessionId || it.id == renamed.id
+                            } + renamed
+                            val updatedRecords = snap.records.map { rec ->
+                                if (rec.sessionId == oldSessionId) {
+                                    rec.copy(id = "${renamed.id}_${rec.memberId}", sessionId = renamed.id)
+                                } else {
+                                    rec
+                                }
+                            }
+                            snap.copy(sessions = updatedSessions, records = updatedRecords)
+                        }
+                        _feedbackMessage.value = "Kode sesi presensi diubah ke \"${renamed.id}\"!"
+                        onSuccess(renamed)
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal mengubah kode sesi."
                     }
             } finally {
                 _isBusy.value = false

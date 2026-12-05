@@ -62,6 +62,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -592,14 +593,24 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                val statusLabel = if (acc.active) "Aktif" else "Nonaktif"
+                                                val syncLabel = linked?.let {
+                                                    "Sinkron Absensi & KTA • NIA ${it.nia} • ${it.regu}"
+                                                } ?: if (acc.appRole == AppRole.ANGGOTA) {
+                                                    "Belum tertaut ke Anggota (absensi belum sinkron)"
+                                                } else {
+                                                    "Akses Pembina"
+                                                }
                                                 Text(
-                                                    text = linked?.let { "NIA ${it.nia} • ${it.regu} • $statusLabel" }
-                                                        ?: "Status: $statusLabel",
+                                                    text = syncLabel,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (acc.active) StatusHadir else MaterialTheme.colorScheme.error,
+                                                    color = when {
+                                                        linked != null && acc.active -> StatusHadir
+                                                        linked == null && acc.appRole == AppRole.ANGGOTA -> MaterialTheme.colorScheme.error
+                                                        acc.active -> StatusHadir
+                                                        else -> MaterialTheme.colorScheme.error
+                                                    },
                                                     fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
@@ -655,7 +666,9 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                             accountDialogSeed = acc
                                                             showAccountDialog = true
                                                         },
-                                                        modifier = Modifier.heightIn(min = 40.dp)
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("members_edit_staff_${acc.id}")
                                                     ) {
                                                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                                         Spacer(Modifier.width(4.dp))
@@ -664,7 +677,9 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                     TextButton(
                                                         onClick = { pendingDeleteStaff = acc },
                                                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                                        modifier = Modifier.heightIn(min = 40.dp)
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("members_delete_staff_${acc.id}")
                                                     ) {
                                                         Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                                         Spacer(Modifier.width(4.dp))
@@ -1108,12 +1123,13 @@ private fun MemberCardRow(
                             color = if (linkedAccount != null) StatusHadirContainer else primaryColor.copy(alpha = 0.12f),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(onClick = onManagePin)
+                                .testTag("member_pin_button_${member.id}")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -1137,12 +1153,13 @@ private fun MemberCardRow(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onOpenCard)
+                            .testTag("member_card_button_${member.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -1167,7 +1184,9 @@ private fun MemberCardRow(
                         if (onGraduateToAlumni != null && !member.isAlumni) {
                             IconButton(
                                 onClick = onGraduateToAlumni,
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("member_graduate_${member.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.School,
@@ -1179,7 +1198,9 @@ private fun MemberCardRow(
                         }
                         IconButton(
                             onClick = onEdit,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("member_edit_${member.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
@@ -1189,7 +1210,9 @@ private fun MemberCardRow(
                         }
                         IconButton(
                             onClick = onDelete,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("member_delete_${member.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Delete,
@@ -1591,7 +1614,7 @@ fun SimpleDropdownField(
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { opt ->

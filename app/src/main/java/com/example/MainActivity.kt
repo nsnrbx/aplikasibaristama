@@ -91,6 +91,7 @@ private fun AppContent() {
     // and tracks active Username+PIN Member sessions cleanly without requiring Google Sign-In.
     var lockedToAuthScreen by remember { mutableStateOf(false) }
     var openAdminPortal by remember { mutableStateOf(false) }
+    var authErrorMessage by remember { mutableStateOf<String?>(null) }
     var activePinSession by remember {
         mutableStateOf(
             portalCache.restoreSavedPinSession()?.let { (acc, hostUid) ->
@@ -125,12 +126,24 @@ private fun AppContent() {
                         }
                     }
                 )
+                val invalidatedReason by viewModel.sessionInvalidatedMessage.collectAsStateWithLifecycle()
+                androidx.compose.runtime.LaunchedEffect(invalidatedReason) {
+                    val reason = invalidatedReason
+                    if (!reason.isNullOrBlank()) {
+                        authErrorMessage = reason
+                        authScreenConfig = portalCache.load().appConfig
+                        activePinSession = null
+                        lockedToAuthScreen = true
+                        openAdminPortal = false
+                    }
+                }
                 val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
                 BaristamaTheme(appConfig = appConfig) {
                     MainAppShell(
                         viewModel = viewModel,
                         onSignOut = {
                             portalCache.setAutoRestoreSession(false)
+                            authErrorMessage = null
                             authScreenConfig = portalCache.load().appConfig
                             activePinSession = null
                             lockedToAuthScreen = true
@@ -138,6 +151,7 @@ private fun AppContent() {
                         },
                         onLockForMemberLogin = {
                             portalCache.setAutoRestoreSession(false)
+                            authErrorMessage = null
                             authScreenConfig = portalCache.load().appConfig
                             activePinSession = null
                             lockedToAuthScreen = true
@@ -172,6 +186,7 @@ private fun AppContent() {
                     MainAppShell(
                         viewModel = viewModel,
                         onSignOut = {
+                            authErrorMessage = null
                             authScreenConfig = portalCache.load().appConfig
                             activePinSession = null
                             lockedToAuthScreen = true
@@ -179,6 +194,7 @@ private fun AppContent() {
                             signOut(credentialManager, scope)
                         },
                         onLockForMemberLogin = {
+                            authErrorMessage = null
                             authScreenConfig = portalCache.load().appConfig
                             activePinSession = null
                             lockedToAuthScreen = true
@@ -194,15 +210,18 @@ private fun AppContent() {
                 AuthScreen(
                     initialAdminMode = openAdminPortal,
                     allowAutoGoogleSignIn = !lockedToAuthScreen && firebaseUser == null,
+                    initialErrorMessage = authErrorMessage,
                     onConfigImported = { imported: BaristamaAppConfig ->
                         authScreenConfig = imported
                     },
                     onAdminGoogleSuccess = {
+                        authErrorMessage = null
                         activePinSession = null
                         lockedToAuthScreen = false
                         openAdminPortal = false
                     },
                     onMemberPinSuccess = { memberSession ->
+                        authErrorMessage = null
                         activePinSession = memberSession
                         lockedToAuthScreen = false
                         openAdminPortal = false

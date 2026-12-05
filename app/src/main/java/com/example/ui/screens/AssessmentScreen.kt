@@ -113,12 +113,12 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
     val primaryColor = MaterialTheme.colorScheme.primary
 
     // Strict Student Scoping: Students ONLY see their own linked member assessments
-    val visibleAssessments = remember(allAssessments, isStudent, linkedMemberId) {
+    val visibleAssessments = remember(allAssessments, isStudent, linkedMemberId, memberMap) {
         if (isStudent) {
             if (linkedMemberId.isBlank()) emptyList()
             else allAssessments.filter { it.memberId == linkedMemberId }
         } else {
-            allAssessments
+            allAssessments.filter { it.memberId in memberMap }
         }
     }
 
@@ -132,7 +132,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
         uri?.let {
             val headers = listOf("Anggota", "Periode", "Karakter", "Pengetahuan", "Keterampilan", "Rata-rata")
             val rows = visibleAssessments.map { a ->
-                val name = memberMap[a.memberId]?.fullName ?: a.memberId
+                val name = memberMap[a.memberId]?.fullName ?: "Anggota"
                 val k = a.characterScores.values.let { v -> if (v.isEmpty()) 0.0 else v.average() }
                 val p = a.knowledgeScores.values.let { v -> if (v.isEmpty()) 0.0 else v.average() }
                 val s = a.skillScores.values.let { v -> if (v.isEmpty()) 0.0 else v.average() }

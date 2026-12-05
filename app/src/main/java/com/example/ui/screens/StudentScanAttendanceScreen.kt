@@ -299,15 +299,17 @@ fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
                     ) {
                         OutlinedTextField(
                             value = manualSessionInput,
-                            onValueChange = { manualSessionInput = it },
+                            onValueChange = { manualSessionInput = viewModel.sanitizeSessionCode(it) },
                             label = { Text("Atau Kode Sesi Presensi") },
                             placeholder = { Text("Kode di bawah QR") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("student_manual_session_code_input")
                         )
                         Button(
                             onClick = { handleQrPayload(manualSessionInput) },
-                            enabled = manualSessionInput.trim().length >= 4 && resolvedMemberId.isNotBlank(),
+                            enabled = viewModel.sanitizeSessionCode(manualSessionInput).length >= 3 && resolvedMemberId.isNotBlank(),
                             colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
                             modifier = Modifier.testTag("submit_manual_attendance_code_button")
                         ) {

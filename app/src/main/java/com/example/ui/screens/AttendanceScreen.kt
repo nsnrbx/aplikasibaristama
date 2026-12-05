@@ -125,15 +125,20 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         return
     }
 
-    val members = (membersState as? UiState.Success)?.data.orEmpty()
-        .filter { !it.isAlumni && it.status == "Aktif" }
-        .sortedBy { it.nia }
+    val allRoster = (membersState as? UiState.Success)?.data.orEmpty()
+    val allMembersById = remember(allRoster) { allRoster.associateBy { it.id } }
+    val members = remember(allRoster) {
+        allRoster
+            .filter { !it.isAlumni && it.status == "Aktif" }
+            .sortedBy { it.nia }
+    }
     val sessions = (sessionsState as? UiState.Success)?.data.orEmpty()
         .sortedByDescending { DateUtils.toSortableKey(it.date) }
     val allRecords = (recordsState as? UiState.Success)?.data.orEmpty()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Absensi & QR Live, 1 = Riwayat Sesi
     var editingSessionId by remember { mutableStateOf("") }
+    var customSessionCode by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(DateUtils.todayDdMmYyyy()) }
     var topic by remember(appConfig.appName) { mutableStateOf("Latihan Rutin ${appConfig.appName}") }
     var reguFilter by remember { mutableStateOf("Semua") }
@@ -211,7 +216,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    val liveQrRecords = remember(allRecords, editingSessionId, date, sessions) {
+    val liveQrRecords = remember(allRecords, editingSessionId, date, sessions, allMembersById) {
         val targetDate = DateUtils.formatDdMmYyyy(date)
         val matchedSessionId = editingSessionId.ifBlank {
             sessions.firstOrNull { DateUtils.formatDdMmYyyy(it.date) == targetDate }?.id.orEmpty()
@@ -222,7 +227,9 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             } else {
                 DateUtils.formatDdMmYyyy(rec.date) == targetDate
             }
-            matchSession && rec.attendanceStatus == AttendanceStatus.HADIR
+            matchSession &&
+                rec.attendanceStatus == AttendanceStatus.HADIR &&
+                rec.memberId in allMembersById
         }
     }
 
@@ -340,6 +347,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 TextButton(
                                     onClick = {
                                         editingSessionId = ""
+                                        customSessionCode = ""
                                         filteredMembers.forEach { m ->
                                             draftStatuses[m.id] = AttendanceStatus.HADIR
                                             draftNotes[m.id] = ""
@@ -368,6 +376,32 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 label = { Text("Materi Latihan") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = customSessionCode,
+                                onValueChange = { customSessionCode = viewModel.sanitizeSessionCode(it) },
+                                label = { Text("Kode Sesi Manual (Opsional / Bisa Disunting)") },
+                                placeholder = { Text("Contoh: LATIHAN-SABTU-1") },
+                                supportingText = {
+                                    val tooShort = customSessionCode.isNotBlank() && customSessionCode.length < 3
+                                    Text(
+                                        text = if (tooShort) {
+                                            "Minimal 3 karakter agar kode sesi valid."
+                                        } else {
+                                            "Tentukan kode sendiri (min. 3 huruf/angka, '-' atau '_') atau kosongkan agar dibuat otomatis."
+                                        },
+                                        color = if (tooShort) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                },
+                                isError = customSessionCode.isNotBlank() && customSessionCode.length < 3,
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("attendance_custom_session_code_input")
                             )
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -451,10 +485,13 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                                 note = draftNotes[m.id].orEmpty()
                                             )
                                         }
-                                        viewModel.saveAttendanceSession(session, records)
+                                        viewModel.saveAttendanceSession(session, records, customSessionCode)
                                         editingSessionId = ""
+                                        customSessionCode = ""
                                     },
-                                    enabled = filteredMembers.isNotEmpty() && topic.trim().length >= 2,
+                                    enabled = filteredMembers.isNotEmpty() &&
+                                        topic.trim().length >= 2 &&
+                                        (customSessionCode.isBlank() || customSessionCode.length >= 3),
                                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
                                     modifier = Modifier
                                         .weight(1f)
@@ -506,12 +543,14 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                             classFilter = classFilter,
                                             createdBy = viewModel.activePortalName.value
                                         )
-                                        viewModel.createOrGetAttendanceSessionForQr(sesDraft) { readySession ->
+                                        viewModel.createOrGetAttendanceSessionForQr(sesDraft, customSessionCode) { readySession ->
                                             editingSessionId = readySession.id
+                                            customSessionCode = readySession.id
                                             qrSessionForDialog = readySession
                                         }
                                     },
-                                    enabled = topic.trim().length >= 2,
+                                    enabled = topic.trim().length >= 2 &&
+                                        (customSessionCode.isBlank() || customSessionCode.length >= 3),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("generate_printable_qr_button")
@@ -582,7 +621,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 ) {
                                     liveQrRecords.forEach { rec ->
                                         val studentName = memberLookup[rec.memberId]?.fullName
-                                            ?: rec.note.removePrefix("Hadir via Scan QR").trim(' ', '(', ')').ifBlank { rec.memberId }
+                                            ?: rec.note.removePrefix("Hadir via Scan QR").trim(' ', '(', ')').ifBlank { "Anggota" }
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                             shape = RoundedCornerShape(999.dp),
@@ -719,8 +758,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                 }
             }
         } else {
-            val allRoster = (membersState as? UiState.Success)?.data.orEmpty()
-            val memberLookup = remember(allRoster) { allRoster.associateBy { it.id } }
+            val memberLookup = allMembersById
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -778,7 +816,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(session.topic, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                         Text(
-                                            "$sessionDate • Pembina: ${session.createdBy}",
+                                            "$sessionDate • Kode: ${session.id} • Pembina: ${session.createdBy}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -788,6 +826,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                     }
                                     IconButton(onClick = {
                                         editingSessionId = session.id
+                                        customSessionCode = session.id
                                         date = sessionDate
                                         topic = session.topic
                                         reguFilter = session.reguFilter
@@ -821,14 +860,14 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 } else {
                                     if (hadirRecs.isNotEmpty()) {
                                         Text(
-                                            text = "Hadir (${hadirRecs.size}): ${hadirRecs.joinToString(", ") { memberLookup[it.memberId]?.fullName ?: it.memberId }}",
+                                            text = "Hadir (${hadirRecs.size}): ${hadirRecs.joinToString(", ") { memberLookup[it.memberId]?.fullName ?: "Anggota" }}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     if (absentRecs.isNotEmpty()) {
                                         Text(
-                                            text = "Tidak Hadir (${absentRecs.size}): ${absentRecs.joinToString(", ") { "${memberLookup[it.memberId]?.fullName ?: it.memberId} (${it.attendanceStatus.label})" }}",
+                                            text = "Tidak Hadir (${absentRecs.size}): ${absentRecs.joinToString(", ") { "${memberLookup[it.memberId]?.fullName ?: "Anggota"} (${it.attendanceStatus.label})" }}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = StatusAlpa
                                         )
@@ -868,6 +907,15 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             },
             onExportPdf = {
                 exportQrPosterPdfLauncher.launch("QR_Presensi_${DateUtils.formatDdMmYyyy(ses.date)}.pdf")
+            },
+            onUpdateSessionCode = { newCode ->
+                viewModel.renameAttendanceSession(ses.id, newCode) { renamed ->
+                    qrSessionForDialog = renamed
+                    if (editingSessionId == ses.id) {
+                        editingSessionId = renamed.id
+                    }
+                    customSessionCode = renamed.id
+                }
             },
             onDismiss = { qrSessionForDialog = null }
         )
@@ -1028,10 +1076,12 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 note = nt
                             )
                         }
-                        viewModel.saveAttendanceSession(session, records)
+                        viewModel.saveAttendanceSession(session, records, customSessionCode)
                         showQuickManualDialog = false
                     },
-                    enabled = selectedMemberId.isNotBlank() && topic.trim().length >= 2,
+                    enabled = selectedMemberId.isNotBlank() &&
+                        topic.trim().length >= 2 &&
+                        (customSessionCode.isBlank() || customSessionCode.length >= 3),
                     colors = ButtonDefaults.buttonColors(containerColor = primaryColor)
                 ) {
                     Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1067,6 +1117,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             onConfirm = {
                 viewModel.clearAllAttendanceData()
                 editingSessionId = ""
+                customSessionCode = ""
                 draftStatuses.clear()
                 draftNotes.clear()
                 showClearAllAttendanceConfirm = false
