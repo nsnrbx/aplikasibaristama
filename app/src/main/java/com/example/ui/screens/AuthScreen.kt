@@ -91,11 +91,14 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.firebase.ALLOWED_ADMIN_EMAIL
 import com.example.data.firebase.BaristamaRepository
 import com.example.data.firebase.MemberLoginOutcome
 import com.example.data.firebase.OnlineMemberSession
 import com.example.data.firebase.attemptAutoSignIn
+import com.example.data.firebase.isAllowedAdminEmail
 import com.example.data.firebase.onGoogleSignInClicked
+import com.example.data.firebase.signOut
 import com.example.data.local.LocalPortalCache
 import com.example.data.model.BaristamaAppConfig
 import com.example.ui.components.BaristamaEmblem
@@ -649,7 +652,7 @@ fun AuthScreen(
                                                 )
                                             }
                                             Text(
-                                                text = "Akses Administrator & Pembina Gudep dengan Akun Google resmi.",
+                                                text = "Akses khusus Admin resmi ($ALLOWED_ADMIN_EMAIL).",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = ScoutOnGoldContainer.copy(alpha = 0.85f)
                                             )
@@ -683,7 +686,14 @@ fun AuthScreen(
                                 }
 
                                 val currentGoogleUser = Firebase.auth.currentUser
-                                if (currentGoogleUser != null) {
+                                LaunchedEffect(currentGoogleUser?.uid, currentGoogleUser?.email) {
+                                    if (currentGoogleUser != null && !isAllowedAdminEmail(currentGoogleUser.email)) {
+                                        val badEmail = currentGoogleUser.email.orEmpty()
+                                        signOut(credentialManager, scope)
+                                        errorMessage = "Akses ditolak ($badEmail). Hanya akun resmi $ALLOWED_ADMIN_EMAIL yang dapat mengakses Portal Admin."
+                                    }
+                                }
+                                if (currentGoogleUser != null && isAllowedAdminEmail(currentGoogleUser.email)) {
                                     Button(
                                         onClick = onAdminGoogleSuccess,
                                         colors = ButtonDefaults.buttonColors(containerColor = primaryColor),

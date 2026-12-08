@@ -27,6 +27,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+const val ALLOWED_ADMIN_EMAIL = "insanbarjui@gmail.com"
+
+fun isAllowedAdminEmail(email: String?): Boolean {
+    return email?.trim()?.equals(ALLOWED_ADMIN_EMAIL, ignoreCase = true) == true
+}
+
+private suspend fun revokeUnauthorizedSession(credentialManager: CredentialManager) {
+    withContext(NonCancellable) {
+        try {
+            credentialManager.clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.w("Auth", "Failed to clear credential state for unauthorized email: ${e.message}")
+        } finally {
+            Firebase.auth.signOut()
+        }
+    }
+}
+
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
         trySend(auth.currentUser)
@@ -42,8 +60,16 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
-        onAuthSuccess()
+    val existingUser = Firebase.auth.currentUser
+    if (existingUser != null) {
+        if (isAllowedAdminEmail(existingUser.email)) {
+            onAuthSuccess()
+        } else {
+            scope.launch {
+                revokeUnauthorizedSession(credentialManager)
+                onUnauthenticated()
+            }
+        }
         return
     }
     val clientId = try {
@@ -66,7 +92,13 @@ fun attemptAutoSignIn(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val signedInUser = Firebase.auth.currentUser
+                if (isAllowedAdminEmail(signedInUser?.email)) {
+                    onAuthSuccess()
+                } else {
+                    revokeUnauthorizedSession(credentialManager)
+                    onUnauthenticated()
+                }
             } else {
                 onUnauthenticated()
             }
@@ -100,7 +132,15 @@ fun onGoogleSignInClicked(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val signedInEmail = Firebase.auth.currentUser?.email
+                if (isAllowedAdminEmail(signedInEmail)) {
+                    onAuthSuccess()
+                } else {
+                    revokeUnauthorizedSession(credentialManager)
+                    onAuthError(
+                        "Akses ditolak (${signedInEmail ?: "email tidak diketahui"}). Hanya akun resmi $ALLOWED_ADMIN_EMAIL yang dapat mengakses Portal Admin."
+                    )
+                }
             } else {
                 onAuthError("Tipe kredensial tidak dikenali.")
             }

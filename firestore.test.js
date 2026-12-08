@@ -12,6 +12,20 @@ const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
 const ADMIN_UID = "admin_789";
 
+function authorizedAdminContext(uid = ALICE_UID) {
+  return testEnv.authenticatedContext(uid, {
+    email: "insanbarjui@gmail.com",
+    email_verified: true,
+  });
+}
+
+function unauthorizedUserContext(uid = BOB_UID) {
+  return testEnv.authenticatedContext(uid, {
+    email: "otheruser@gmail.com",
+    email_verified: true,
+  });
+}
+
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
 ).split(":");
@@ -71,7 +85,7 @@ test("Unauthenticated users are denied reads and writes across all collections",
 });
 
 test("UserWorkspace and ScoutMember Kotlin-mirrored create, list, and partial update succeed for owner", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = authorizedAdminContext().firestore();
   const created = new Date(Date.now() - 10000);
   const updated = new Date(Date.now() - 1000);
 
@@ -232,7 +246,7 @@ test("Cross-user isolation blocks Bob from reading or modifying Alice's data", a
       });
   });
 
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const bobDb = unauthorizedUserContext().firestore();
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("members").get()
@@ -252,6 +266,17 @@ test("Cross-user isolation blocks Bob from reading or modifying Alice's data", a
       .collection("members")
       .doc("mem_1")
       .delete()
+  );
+  // Unauthorized Google email cannot even initialize its own admin workspace
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Unauthorized User",
+      email: "otheruser@gmail.com",
+      workspaceInitialized: true,
+      createdAt: past,
+      updatedAt: past,
+    })
   );
 });
 
@@ -308,7 +333,7 @@ test("Email spoofing test: unverified admin email is rejected, verified admin su
 });
 
 test("All secondary collections accept valid Kotlin payloads and enforce constraints", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = authorizedAdminContext().firestore();
   const base = aliceDb.collection("users").doc(ALICE_UID);
   const past = new Date(Date.now() - 3000);
 
@@ -495,8 +520,8 @@ test("All secondary collections accept valid Kotlin payloads and enforce constra
 });
 
 test("memberLogins allows owner/admin writes, unauthenticated single get, and denies unauthenticated list or tampering", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = authorizedAdminContext().firestore();
+  const bobDb = unauthorizedUserContext().firestore();
   const adminDb = testEnv
     .authenticatedContext(ADMIN_UID, {
       email: "InsanBarjui@gmail.com",
@@ -760,7 +785,7 @@ test("Verified online student portal allows scoped reads and quiz attempt creati
 });
 
 test("PDF learning materials, pdfChunks, trophyCount, and 7 custom appConfig images succeed for owner", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = authorizedAdminContext().firestore();
   const base = aliceDb.collection("users").doc(ALICE_UID);
   const past = new Date(Date.now() - 3000);
 
@@ -873,7 +898,7 @@ test("PDF learning materials, pdfChunks, trophyCount, and 7 custom appConfig ima
 });
 
 test("Atomic attendance session + records WriteBatch create and subsequent batch update succeed", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const aliceDb = authorizedAdminContext().firestore();
   const base = aliceDb.collection("users").doc(ALICE_UID);
   const past = new Date(Date.now() - 4000);
   const updated = new Date(Date.now() - 1000);
@@ -978,8 +1003,8 @@ test("memberPresence allows student heartbeat writes, Admin/owner reads, and blo
   });
 
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const aliceDb = authorizedAdminContext().firestore();
+  const bobDb = unauthorizedUserContext().firestore();
   const presenceRef = unauthDb.collection("users").doc(ALICE_UID).collection("memberPresence").doc("mem_1");
 
   await assertSucceeds(

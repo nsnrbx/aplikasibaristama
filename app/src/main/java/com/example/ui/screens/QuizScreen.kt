@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -29,19 +31,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AllInclusive
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +58,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -102,12 +112,20 @@ import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.theme.StatusAlpa
 import com.example.ui.theme.StatusHadir
+import com.example.ui.theme.StatusHadirContainer
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.delay
 
 private data class RankedQuizEntry(
-    val bestAttempt: QuizAttempt,
+    val entryKey: String,
+    val participantName: String,
+    val displayScore: Long,
+    val subtitleText: String,
+    val detailBreakdown: String,
+    val materialsCount: Int,
+    val totalQuestionsCount: Long,
+    val totalDurationSeconds: Long,
     val submitCount: Int,
     val attemptIds: List<String>
 )
@@ -167,33 +185,79 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     }
 
     val rankedLeaderboard = remember(allAttempts, leaderboardCategory) {
-        val filtered = if (leaderboardCategory == "Semua") {
-            allAttempts
-        } else {
-            allAttempts.filter { it.category.equals(leaderboardCategory, ignoreCase = true) }
-        }
         val bestComparator = compareBy<QuizAttempt>(
             { it.score },
             { it.totalQuestions },
             { -it.durationSeconds }
         )
-        filtered
-            .groupBy { it.participantName.trim().lowercase().ifBlank { it.id } }
-            .values
-            .mapNotNull { group ->
-                val best = group.maxWithOrNull(bestComparator) ?: return@mapNotNull null
-                RankedQuizEntry(
-                    bestAttempt = best,
-                    submitCount = group.size,
-                    attemptIds = group.map { it.id }.filter { it.isNotBlank() }
+        if (leaderboardCategory == "Semua") {
+            allAttempts
+                .groupBy { it.participantName.trim().lowercase().ifBlank { it.id } }
+                .entries
+                .mapNotNull { (studentKey, group) ->
+                    val bestPerMaterial = group
+                        .groupBy { it.category.trim().lowercase().ifBlank { "umum" } }
+                        .values
+                        .mapNotNull { matGroup -> matGroup.maxWithOrNull(bestComparator) }
+                    if (bestPerMaterial.isEmpty()) return@mapNotNull null
+
+                    val displayName = group.firstOrNull { it.participantName.isNotBlank() }?.participantName?.trim()
+                        ?: "Peserta"
+                    val totalScoreAll = bestPerMaterial.sumOf { it.score }
+                    val totalQuestionsAll = bestPerMaterial.sumOf { it.totalQuestions }
+                    val totalDurationAll = bestPerMaterial.sumOf { it.durationSeconds }
+                    val breakdown = bestPerMaterial
+                        .sortedByDescending { it.score }
+                        .joinToString(" • ") { "${it.category} (${it.score})" }
+
+                    RankedQuizEntry(
+                        entryKey = "all_$studentKey",
+                        participantName = displayName,
+                        displayScore = totalScoreAll,
+                        subtitleText = "${bestPerMaterial.size} Materi • ${group.size}x kuis • $totalQuestionsAll Soal",
+                        detailBreakdown = breakdown,
+                        materialsCount = bestPerMaterial.size,
+                        totalQuestionsCount = totalQuestionsAll,
+                        totalDurationSeconds = totalDurationAll,
+                        submitCount = group.size,
+                        attemptIds = group.map { it.id }.filter { it.isNotBlank() }
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<RankedQuizEntry> { it.displayScore }
+                        .thenByDescending { it.materialsCount }
+                        .thenByDescending { it.totalQuestionsCount }
+                        .thenBy { it.totalDurationSeconds }
+                        .thenBy { it.participantName.lowercase() }
                 )
-            }
-            .sortedWith(
-                compareByDescending<RankedQuizEntry> { it.bestAttempt.score }
-                    .thenByDescending { it.bestAttempt.totalQuestions }
-                    .thenBy { it.bestAttempt.durationSeconds }
-                    .thenBy { it.bestAttempt.participantName.lowercase() }
-            )
+        } else {
+            allAttempts
+                .filter { it.category.equals(leaderboardCategory, ignoreCase = true) }
+                .groupBy { it.participantName.trim().lowercase().ifBlank { it.id } }
+                .entries
+                .mapNotNull { (studentKey, group) ->
+                    val best = group.maxWithOrNull(bestComparator) ?: return@mapNotNull null
+                    val attemptSuffix = if (group.size > 1) " • ${group.size}x percobaan (skor terbaik)" else ""
+                    RankedQuizEntry(
+                        entryKey = "cat_${leaderboardCategory}_$studentKey",
+                        participantName = best.participantName.trim().ifBlank { "Peserta" },
+                        displayScore = best.score,
+                        subtitleText = "${best.category} • ${best.totalQuestions} Soal$attemptSuffix",
+                        detailBreakdown = "",
+                        materialsCount = 1,
+                        totalQuestionsCount = best.totalQuestions,
+                        totalDurationSeconds = best.durationSeconds,
+                        submitCount = group.size,
+                        attemptIds = group.map { it.id }.filter { it.isNotBlank() }
+                    )
+                }
+                .sortedWith(
+                    compareByDescending<RankedQuizEntry> { it.displayScore }
+                        .thenByDescending { it.totalQuestionsCount }
+                        .thenBy { it.totalDurationSeconds }
+                        .thenBy { it.participantName.lowercase() }
+                )
+        }
     }
 
     LaunchedEffect(canManageQuiz) {
@@ -422,7 +486,11 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             item {
                                 SectionHeader(
                                     title = "Papan Peringkat & Riwayat Nilai",
-                                    subtitle = "Hanya menampilkan skor terbaik tiap peserta (tanpa duplikasi)",
+                                    subtitle = if (leaderboardCategory == "Semua") {
+                                        "Akumulasi total skor seluruh materi yang dikerjakan tiap siswa"
+                                    } else {
+                                        "Menampilkan skor terbaik tiap peserta pada materi $leaderboardCategory"
+                                    },
                                     trailing = if (canManageQuiz && rankedLeaderboard.isNotEmpty()) {
                                         {
                                             OutlinedButton(
@@ -467,9 +535,8 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             } else {
                                 itemsIndexed(
                                     rankedLeaderboard,
-                                    key = { _, item -> item.bestAttempt.id }
+                                    key = { _, item -> item.entryKey }
                                 ) { idx, entry ->
-                                    val att = entry.bestAttempt
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -486,22 +553,31 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                                 contentDescription = null,
                                                 tint = if (idx == 0) ScoutGold else primaryColor
                                             )
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
                                                 Text(
-                                                    "${idx + 1}. ${att.participantName}",
+                                                    "${idx + 1}. ${entry.participantName}",
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold
                                                 )
-                                                val attemptSuffix = if (entry.submitCount > 1) " • ${entry.submitCount}x percobaan (skor terbaik)" else ""
                                                 Text(
-                                                    "${att.category} • ${att.totalQuestions} Soal$attemptSuffix",
+                                                    entry.subtitleText,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                                if (entry.detailBreakdown.isNotBlank()) {
+                                                    Text(
+                                                        entry.detailBreakdown,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = primaryColor
+                                                    )
+                                                }
                                             }
                                             Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(10.dp)) {
                                                 Text(
-                                                    text = "${att.score} Poin",
+                                                    text = "${entry.displayScore} Poin",
                                                     style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
                                                     color = ScoutOnGoldContainer,
@@ -511,11 +587,11 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             if (canManageQuiz) {
                                                 IconButton(
                                                     onClick = { pendingDeleteRankEntry = entry },
-                                                    modifier = Modifier.testTag("delete_rank_entry_${att.id}")
+                                                    modifier = Modifier.testTag("delete_rank_entry_${entry.entryKey}")
                                                 ) {
                                                     Icon(
                                                         Icons.Rounded.Delete,
-                                                        contentDescription = "Hapus riwayat ${att.participantName}",
+                                                        contentDescription = "Hapus riwayat ${entry.participantName}",
                                                         tint = MaterialTheme.colorScheme.error
                                                     )
                                                 }
@@ -894,10 +970,17 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
     if (showQuestionDialog && canManageQuiz) {
         QuizQuestionFormDialog(
             initial = editingQuestion,
+            defaultCategory = bankCategory,
             categories = quizCategories,
             onDismiss = { showQuestionDialog = false },
-            onSave = { q ->
+            onSaveQuestion = { q, keepOpenForNext ->
                 viewModel.saveQuizQuestion(q)
+                if (!keepOpenForNext) {
+                    showQuestionDialog = false
+                }
+            },
+            onSaveBulk = { list ->
+                list.forEach { q -> viewModel.saveQuizQuestion(q) }
                 showQuestionDialog = false
             }
         )
@@ -933,7 +1016,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
 
     pendingDeleteRankEntry?.let { entry ->
         DeleteConfirmDialog(
-            message = "Hapus seluruh riwayat nilai kuis milik \"${entry.bestAttempt.participantName}\" (${entry.submitCount} percobaan) dari papan peringkat?",
+            message = "Hapus seluruh riwayat nilai kuis milik \"${entry.participantName}\" (${entry.submitCount} percobaan) dari papan peringkat?",
             onDismiss = { pendingDeleteRankEntry = null },
             onConfirm = {
                 viewModel.deleteQuizAttempts(entry.attemptIds)
@@ -1122,187 +1205,709 @@ private fun QuizQuestionCountsEditorDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuizQuestionFormDialog(
     initial: QuizQuestion?,
+    defaultCategory: String,
     categories: List<String>,
     onDismiss: () -> Unit,
-    onSave: (QuizQuestion) -> Unit
+    onSaveQuestion: (QuizQuestion, Boolean) -> Unit,
+    onSaveBulk: (List<QuizQuestion>) -> Unit
 ) {
-    var category by remember {
-        mutableStateOf(
-            initial?.category?.takeIf { it in categories }
-                ?: categories.firstOrNull()
-                ?: BaristamaAppConfig.DEFAULT_QUIZ_CATEGORIES.first()
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val initialCat = initial?.category?.takeIf { it in categories }
+        ?: defaultCategory.takeIf { it in categories }
+        ?: categories.firstOrNull()
+        ?: BaristamaAppConfig.DEFAULT_QUIZ_CATEGORIES.first()
+
+    var category by remember { mutableStateOf(initialCat) }
+    var entryMode by remember { mutableIntStateOf(0) } // 0 = Formulir Google Form, 1 = Impor Banyak Soal
+    var addedCount by remember { mutableIntStateOf(0) }
+
+    // Single-entry Google-Forms-style state
+    val initialType = when {
+        initial == null -> "Pilihan Ganda"
+        initial.questionType == "Benar / Salah" ||
+            (initial.options.size == 2 &&
+                initial.options.any { it.equals("Benar", ignoreCase = true) } &&
+                initial.options.any { it.equals("Salah", ignoreCase = true) }) -> "Benar / Salah"
+        initial.questionType == "Isian Singkat" -> "Isian Singkat"
+        else -> "Pilihan Ganda"
+    }
+    var questionType by remember { mutableStateOf(initialType) }
+    var prompt by remember { mutableStateOf(initial?.prompt ?: "") }
+
+    val optionItems = remember {
+        mutableStateListOf<String>().apply {
+            val loaded = initial?.options?.take(6).orEmpty()
+            if (loaded.size >= 2 && initialType == "Pilihan Ganda") {
+                addAll(loaded)
+            } else {
+                addAll(listOf("", "", "", ""))
+            }
+        }
+    }
+    var correctOptionIndex by remember {
+        mutableIntStateOf(
+            if (initial != null && initialType == "Pilihan Ganda") {
+                val found = optionItems.indexOfFirst { it.trim().equals(initial.correctAnswer.trim(), ignoreCase = true) }
+                if (found >= 0) found else 0
+            } else 0
         )
     }
-    var questionType by remember { mutableStateOf(initial?.questionType ?: "Pilihan Ganda") }
-    var prompt by remember { mutableStateOf(initial?.prompt ?: "") }
-    var optA by remember { mutableStateOf(initial?.options?.getOrNull(0) ?: "") }
-    var optB by remember { mutableStateOf(initial?.options?.getOrNull(1) ?: "") }
-    var optC by remember { mutableStateOf(initial?.options?.getOrNull(2) ?: "") }
-    var optD by remember { mutableStateOf(initial?.options?.getOrNull(3) ?: "") }
-    var correctAnswer by remember { mutableStateOf(initial?.correctAnswer ?: "") }
+    var trueFalseAnswer by remember {
+        mutableStateOf(
+            if (initial?.correctAnswer?.equals("Salah", ignoreCase = true) == true) "Salah" else "Benar"
+        )
+    }
+    var shortAnswer by remember {
+        mutableStateOf(if (initialType == "Isian Singkat") initial?.correctAnswer.orEmpty() else "")
+    }
+    var showExtras by remember {
+        mutableStateOf(!initial?.explanation.isNullOrBlank() || !initial?.symbolHint.isNullOrBlank())
+    }
     var explanation by remember { mutableStateOf(initial?.explanation ?: "") }
     var symbolHint by remember { mutableStateOf(initial?.symbolHint ?: "") }
+    var showPhotoSection by remember { mutableStateOf(!initial?.photoUri.isNullOrBlank()) }
     var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var confirmDeletePhoto by remember { mutableStateOf(false) }
+
+    // Bulk paste state
+    var bulkRawText by remember { mutableStateOf("") }
+    val parsedBulkQuestions = remember(bulkRawText, category) {
+        parseBulkQuizQuestions(bulkRawText, category)
+    }
 
     val stimulusPhotoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             pendingCropUri = uri
+            showPhotoSection = true
         }
     }
 
-    val cleanOptions = listOf(optA, optB, optC, optD).map { it.trim() }.filter { it.isNotBlank() }
+    fun resetForNextQuestion() {
+        prompt = ""
+        optionItems.clear()
+        optionItems.addAll(listOf("", "", "", ""))
+        correctOptionIndex = 0
+        trueFalseAnswer = "Benar"
+        shortAnswer = ""
+        explanation = ""
+        symbolHint = ""
+        photoUri = ""
+        showPhotoSection = false
+    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Tambah Soal Kuis" else "Edit Soal Kuis") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SimpleDropdownField("Kategori", category, categories) { category = it }
-                SimpleDropdownField("Tipe Soal", questionType, listOf("Pilihan Ganda", "Isian Singkat")) {
-                    questionType = it
+    fun buildCurrentQuestionOrNull(): QuizQuestion? {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.length < 3) return null
+        return when (questionType) {
+            "Pilihan Ganda" -> {
+                val nonBlankPairs = optionItems.mapIndexedNotNull { index, text ->
+                    val trimmed = text.trim()
+                    if (trimmed.isNotBlank()) index to trimmed else null
                 }
-                OutlinedTextField(
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    label = { Text("Pertanyaan") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
+                if (nonBlankPairs.size < 2) return null
+                val chosenAnswer = nonBlankPairs.firstOrNull { it.first == correctOptionIndex }?.second
+                    ?: nonBlankPairs.first().second
+                val finalOptions = nonBlankPairs.map { it.second }.take(6)
+                (initial ?: QuizQuestion()).copy(
+                    category = category,
+                    questionType = "Pilihan Ganda",
+                    prompt = cleanPrompt.take(800),
+                    options = finalOptions,
+                    correctAnswer = chosenAnswer.take(200),
+                    explanation = explanation.trim().ifBlank { "Jawaban benar: $chosenAnswer" }.take(1000),
+                    symbolHint = symbolHint.trim().take(200),
+                    photoUri = photoUri
                 )
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
+            }
+
+            "Benar / Salah" -> {
+                val chosen = if (trueFalseAnswer == "Salah") "Salah" else "Benar"
+                (initial ?: QuizQuestion()).copy(
+                    category = category,
+                    questionType = "Benar / Salah",
+                    prompt = cleanPrompt.take(800),
+                    options = listOf("Benar", "Salah"),
+                    correctAnswer = chosen,
+                    explanation = explanation.trim().ifBlank { "Jawaban benar: $chosen" }.take(1000),
+                    symbolHint = symbolHint.trim().take(200),
+                    photoUri = photoUri
+                )
+            }
+
+            else -> {
+                val cleanShort = shortAnswer.trim()
+                if (cleanShort.isBlank()) return null
+                (initial ?: QuizQuestion()).copy(
+                    category = category,
+                    questionType = "Isian Singkat",
+                    prompt = cleanPrompt.take(800),
+                    options = emptyList(),
+                    correctAnswer = cleanShort.take(200),
+                    explanation = explanation.trim().ifBlank { "Jawaban benar: $cleanShort" }.take(1000),
+                    symbolHint = symbolHint.trim().take(200),
+                    photoUri = photoUri
+                )
+            }
+        }
+    }
+
+    val currentReadyQuestion = buildCurrentQuestionOrNull()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .padding(horizontal = 14.dp, vertical = 18.dp)
+                .widthIn(max = 580.dp)
+                .fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Google-Forms-style colored top accent bar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .background(primaryColor)
+                )
+
+                // Sticky Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Foto Stimulus Soal (Opsional)",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = if (initial == null) "Buat Soal Kuis Cepat" else "Edit Soal Kuis",
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        val previewModel = remember(photoUri) { decodePhotoModel(photoUri) }
-                        if (previewModel != null) {
-                            AsyncImage(
-                                model = previewModel,
-                                contentDescription = "Pratinjau foto stimulus soal",
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                contentScale = ContentScale.Crop
+                        Text(
+                            text = "Format ringkas ala formulir untuk menambah banyak soal dengan cepat",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (addedCount > 0) {
+                        Surface(
+                            color = StatusHadirContainer,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "+$addedCount tersimpan",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = StatusHadir,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(
-                                onClick = {
-                                    stimulusPhotoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("pick_quiz_photo_button")
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Tutup form soal")
+                    }
+                }
+
+                if (initial == null) {
+                    BaristamaSegmentedTabs(
+                        tabs = listOf(
+                            PillTabItem("Formulir Soal", Icons.Rounded.Quiz, "quiz_mode_single"),
+                            PillTabItem("Impor Banyak Soal", Icons.Rounded.ContentPaste, "quiz_mode_bulk")
+                        ),
+                        selectedIndex = entryMode,
+                        onSelect = { entryMode = it },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SimpleDropdownField("Materi / Kategori Kuis", category, categories) { category = it }
+
+                    if (entryMode == 0 || initial != null) {
+                        // Question type pill selector
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Jenis Pertanyaan",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (photoUri.isBlank()) "Tambah Foto" else "Ganti Foto")
+                                listOf("Pilihan Ganda", "Benar / Salah", "Isian Singkat").forEach { typeLabel ->
+                                    FilterChip(
+                                        selected = questionType == typeLabel,
+                                        onClick = { questionType = typeLabel },
+                                        label = { Text(typeLabel) }
+                                    )
+                                }
                             }
-                            if (photoUri.isNotBlank()) {
-                                TextButton(onClick = { confirmDeletePhoto = true }) {
-                                    Text("Hapus", color = MaterialTheme.colorScheme.error)
+                        }
+
+                        // Google Forms Question Card
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.2.dp, primaryColor.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = prompt,
+                                    onValueChange = { prompt = it },
+                                    label = { Text("Pertanyaan") },
+                                    placeholder = { Text("Tulis pertanyaan kuis di sini...") },
+                                    minLines = 2,
+                                    maxLines = 5,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("quiz_question_prompt_input")
+                                )
+
+                                // Compact optional attachments row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = { showPhotoSection = !showPhotoSection },
+                                        modifier = Modifier.testTag("toggle_quiz_photo_button")
+                                    ) {
+                                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (photoUri.isNotBlank()) "Foto Terpasang" else "Tambah Gambar")
+                                    }
+                                    TextButton(
+                                        onClick = { showExtras = !showExtras },
+                                        modifier = Modifier.testTag("toggle_quiz_extras_button")
+                                    ) {
+                                        Icon(
+                                            if (showExtras) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Pembahasan / Simbol")
+                                    }
+                                }
+
+                                if (showPhotoSection || photoUri.isNotBlank()) {
+                                    val previewModel = remember(photoUri) { decodePhotoModel(photoUri) }
+                                    if (previewModel != null) {
+                                        AsyncImage(
+                                            model = previewModel,
+                                            contentDescription = "Pratinjau foto stimulus soal",
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(16f / 9f)
+                                                .clip(RoundedCornerShape(10.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                stimulusPhotoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("pick_quiz_photo_button")
+                                        ) {
+                                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (photoUri.isBlank()) "Pilih Gambar Soal" else "Ganti Gambar")
+                                        }
+                                        if (photoUri.isNotBlank()) {
+                                            TextButton(onClick = { confirmDeletePhoto = true }) {
+                                                Text("Hapus", color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                when (questionType) {
+                                    "Pilihan Ganda" -> {
+                                        Text(
+                                            text = "Opsi Jawaban (ketuk ikon bulat di kiri untuk menandai Kunci Jawaban)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        optionItems.forEachIndexed { idx, optionText ->
+                                            val isCorrect = idx == correctOptionIndex
+                                            Surface(
+                                                color = if (isCorrect) StatusHadirContainer.copy(alpha = 0.55f) else Color.Transparent,
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(
+                                                    width = if (isCorrect) 1.5.dp else 0.dp,
+                                                    color = if (isCorrect) StatusHadir else Color.Transparent
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    IconButton(
+                                                        onClick = { correctOptionIndex = idx },
+                                                        modifier = Modifier.testTag("select_correct_option_$idx")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isCorrect) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                                            contentDescription = "Tandai Opsi ${'A' + idx} sebagai jawaban benar",
+                                                            tint = if (isCorrect) StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    OutlinedTextField(
+                                                        value = optionText,
+                                                        onValueChange = { optionItems[idx] = it },
+                                                        label = {
+                                                            Text(
+                                                                if (isCorrect) "Opsi ${'A' + idx} (Kunci Benar)"
+                                                                else "Opsi ${'A' + idx}"
+                                                            )
+                                                        },
+                                                        singleLine = true,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("quiz_option_input_$idx")
+                                                    )
+                                                    if (optionItems.size > 2) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                optionItems.removeAt(idx)
+                                                                if (correctOptionIndex >= optionItems.size) {
+                                                                    correctOptionIndex = optionItems.lastIndex.coerceAtLeast(0)
+                                                                } else if (idx < correctOptionIndex) {
+                                                                    correctOptionIndex--
+                                                                }
+                                                            }
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Rounded.Close,
+                                                                contentDescription = "Hapus opsi ${'A' + idx}",
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (optionItems.size < 6) {
+                                            TextButton(
+                                                onClick = { optionItems.add("") },
+                                                modifier = Modifier.testTag("add_quiz_option_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Tambah Opsi ${'A' + optionItems.size}")
+                                            }
+                                        }
+                                    }
+
+                                    "Benar / Salah" -> {
+                                        Text(
+                                            text = "Pilih Kunci Jawaban Benar atau Salah:",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            listOf("Benar", "Salah").forEach { choice ->
+                                                val picked = trueFalseAnswer == choice
+                                                Card(
+                                                    onClick = { trueFalseAnswer = choice },
+                                                    colors = CardDefaults.cardColors(
+                                                        containerColor = if (picked) StatusHadirContainer else MaterialTheme.colorScheme.surfaceContainerLow
+                                                    ),
+                                                    border = BorderStroke(
+                                                        1.5.dp,
+                                                        if (picked) StatusHadir else MaterialTheme.colorScheme.outlineVariant
+                                                    ),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                                                        horizontalArrangement = Arrangement.Center,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (picked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                                            contentDescription = null,
+                                                            tint = if (picked) StatusHadir else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(
+                                                            text = choice,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (picked) StatusHadir else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    else -> {
+                                        OutlinedTextField(
+                                            value = shortAnswer,
+                                            onValueChange = { shortAnswer = it },
+                                            label = { Text("Kunci Jawaban Singkat") },
+                                            placeholder = { Text("Contoh: Baden Powell") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+
+                                if (showExtras) {
+                                    OutlinedTextField(
+                                        value = explanation,
+                                        onValueChange = { explanation = it },
+                                        label = { Text("Pembahasan Singkat (Opsional)") },
+                                        placeholder = { Text("Otomatis terisi jika dikosongkan") },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = symbolHint,
+                                        onValueChange = { symbolHint = it },
+                                        label = { Text("Kode Ilustrasi (Opsional, misal SEMAPHORE_A)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // BULK IMPORT MODE (Paste many questions at once)
+                        Surface(
+                            color = ScoutGoldContainer.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, ScoutGold.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ScoutOnGoldContainer, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = "Format Tempel Cepat",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ScoutOnGoldContainer
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            bulkRawText = """
+                                                1. Siapakah Bapak Pandu Sedunia?
+                                                *A. Lord Baden-Powell
+                                                B. Ki Hajar Dewantara
+                                                C. Ir. Soekarno
+                                                D. Mohammad Hatta
+
+                                                2. Dasa Darma Pramuka terdiri dari berapa poin?
+                                                A. 8 poin
+                                                B. 10 poin
+                                                C. 12 poin
+                                                D. 14 poin
+                                                Jawaban: B
+                                            """.trimIndent()
+                                        }
+                                    ) {
+                                        Text("Isi Contoh")
+                                    }
+                                }
+                                Text(
+                                    text = "Tempel soal dari Word/WhatsApp/Docs. Tandai jawaban benar dengan tanda * di depan opsi (contoh *A. ...) atau tulis baris \"Jawaban: A\" di bawah opsi.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ScoutOnGoldContainer
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = bulkRawText,
+                            onValueChange = { bulkRawText = it },
+                            label = { Text("Tempel Daftar Soal di Sini") },
+                            placeholder = { Text("1. Pertanyaan...\n*A. Opsi benar\nB. Opsi lain\nC. Opsi lain\nD. Opsi lain") },
+                            minLines = 7,
+                            maxLines = 14,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quiz_bulk_input")
+                        )
+
+                        if (bulkRawText.isNotBlank()) {
+                            Surface(
+                                color = if (parsedBulkQuestions.isNotEmpty()) StatusHadirContainer else MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (parsedBulkQuestions.isNotEmpty()) {
+                                            "${parsedBulkQuestions.size} soal terdeteksi & siap disimpan ke kategori \"$category\""
+                                        } else {
+                                            "Belum ada soal valid terdeteksi. Pastikan setiap soal memiliki pertanyaan, minimal 2 opsi (A/B...), dan kunci jawaban (* atau Jawaban: A)."
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (parsedBulkQuestions.isNotEmpty()) StatusHadir else MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    parsedBulkQuestions.take(5).forEachIndexed { idx, pq ->
+                                        Text(
+                                            text = "${idx + 1}. ${pq.prompt.take(70)} -> Kunci: ${pq.correctAnswer}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    if (parsedBulkQuestions.size > 5) {
+                                        Text(
+                                            text = "...dan ${parsedBulkQuestions.size - 5} soal lainnya.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                if (questionType == "Pilihan Ganda") {
-                    OutlinedTextField(value = optA, onValueChange = { optA = it }, label = { Text("Pilihan A") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = optB, onValueChange = { optB = it }, label = { Text("Pilihan B") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = optC, onValueChange = { optC = it }, label = { Text("Pilihan C (Opsional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = optD, onValueChange = { optD = it }, label = { Text("Pilihan D (Opsional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    if (cleanOptions.isNotEmpty()) {
-                        SimpleDropdownField(
-                            label = "Jawaban Benar",
-                            value = if (correctAnswer in cleanOptions) correctAnswer else cleanOptions.first(),
-                            options = cleanOptions,
-                            onSelected = { correctAnswer = it }
-                        )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Footer Actions
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (entryMode == 0 || initial != null) {
+                        if (initial == null) {
+                            OutlinedButton(
+                                onClick = {
+                                    currentReadyQuestion?.let { q ->
+                                        onSaveQuestion(q, false)
+                                    }
+                                },
+                                enabled = currentReadyQuestion != null,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("save_quiz_and_close_button")
+                            ) {
+                                Text("Simpan & Tutup")
+                            }
+                            Button(
+                                onClick = {
+                                    currentReadyQuestion?.let { q ->
+                                        onSaveQuestion(q, true)
+                                        addedCount++
+                                        resetForNextQuestion()
+                                    }
+                                },
+                                enabled = currentReadyQuestion != null,
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("save_quiz_and_next_button")
+                            ) {
+                                Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Simpan & Lanjut")
+                            }
+                        } else {
+                            TextButton(onClick = onDismiss) { Text("Batal") }
+                            Button(
+                                onClick = {
+                                    currentReadyQuestion?.let { q -> onSaveQuestion(q, false) }
+                                },
+                                enabled = currentReadyQuestion != null,
+                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Simpan Perubahan")
+                            }
+                        }
+                    } else {
+                        TextButton(onClick = onDismiss) { Text("Batal") }
+                        Button(
+                            onClick = {
+                                if (parsedBulkQuestions.isNotEmpty()) {
+                                    onSaveBulk(parsedBulkQuestions)
+                                }
+                            },
+                            enabled = parsedBulkQuestions.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_bulk_quiz_button")
+                        ) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Simpan Semua (${parsedBulkQuestions.size} Soal)")
+                        }
                     }
-                } else {
-                    OutlinedTextField(
-                        value = correctAnswer,
-                        onValueChange = { correctAnswer = it },
-                        label = { Text("Jawaban Benar") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
-                OutlinedTextField(
-                    value = explanation,
-                    onValueChange = { explanation = it },
-                    label = { Text("Pembahasan Singkat (Opsional)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = symbolHint,
-                    onValueChange = { symbolHint = it },
-                    label = { Text("Kode Ilustrasi (Opsional, misal SEMAPHORE_A)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
-        },
-        confirmButton = {
-            val finalOptions = if (questionType == "Pilihan Ganda") cleanOptions else emptyList()
-            val finalAnswer = if (questionType == "Pilihan Ganda" && correctAnswer !in finalOptions) {
-                finalOptions.firstOrNull().orEmpty()
-            } else {
-                correctAnswer.trim()
-            }
-            Button(
-                onClick = {
-                    onSave(
-                        (initial ?: QuizQuestion()).copy(
-                            category = category,
-                            questionType = questionType,
-                            prompt = prompt.trim(),
-                            options = finalOptions,
-                            correctAnswer = finalAnswer,
-                            explanation = explanation.trim().ifBlank { "Jawaban benar: $finalAnswer" },
-                            symbolHint = symbolHint.trim(),
-                            photoUri = photoUri
-                        )
-                    )
-                },
-                enabled = prompt.trim().length >= 3 && finalAnswer.isNotBlank() && (questionType != "Pilihan Ganda" || finalOptions.size >= 2)
-            ) {
-                Text("Simpan")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
         }
-    )
+    }
 
     pendingCropUri?.let { uri ->
         PhotoCropResizeDialog(
             sourceModel = uri,
-            title = "Atur Foto Stimulus Soal (16:9)",
+            title = "Atur Foto Stimulus Soal",
             maxBase64Chars = 220_000,
             aspectRatio = 16f / 9f,
             onDismiss = { pendingCropUri = null },
@@ -1322,5 +1927,114 @@ private fun QuizQuestionFormDialog(
                 confirmDeletePhoto = false
             }
         )
+    }
+}
+
+private fun parseBulkQuizQuestions(rawText: String, category: String): List<QuizQuestion> {
+    val cleanRaw = rawText.replace("\r\n", "\n").trim()
+    if (cleanRaw.isBlank()) return emptyList()
+
+    // Split on numbered question starts (e.g. "1. ", "2) ", "Soal 3:") or double blank lines
+    val numberedStartRegex = Regex("""(?m)^(?:\d{1,3}[.)]\s+|Soal\s+\d{1,3}\s*[:.)]?\s+)""")
+    val blocks = if (numberedStartRegex.containsMatchIn(cleanRaw)) {
+        val matches = numberedStartRegex.findAll(cleanRaw).toList()
+        matches.mapIndexed { idx, match ->
+            val start = match.range.first
+            val end = matches.getOrNull(idx + 1)?.range?.first ?: cleanRaw.length
+            cleanRaw.substring(start, end).trim()
+        }
+    } else {
+        cleanRaw.split(Regex("""\n\s*\n+""")).map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    val optionRegex = Regex("""^\s*(\*)?\s*([A-Fa-f])\s*[.):\-]\s*(.+)$""")
+    val answerRegex = Regex("""^\s*(?:Jawaban|Kunci(?:\s+Jawaban)?|Answer|Ans)\s*[:=]\s*(.+)$""", RegexOption.IGNORE_CASE)
+    val explanationRegex = Regex("""^\s*(?:Pembahasan|Penjelasan)\s*[:=]\s*(.+)$""", RegexOption.IGNORE_CASE)
+
+    return blocks.mapNotNull { block ->
+        val lines = block.lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (lines.isEmpty()) return@mapNotNull null
+
+        val promptParts = mutableListOf<String>()
+        val parsedOptions = mutableListOf<Pair<String, String>>() // letter -> option text
+        var starredAnswerText: String? = null
+        var explicitAnswerRaw: String? = null
+        var explanationText = ""
+
+        lines.forEachIndexed { idx, line ->
+            val optMatch = optionRegex.matchEntire(line)
+            val ansMatch = answerRegex.matchEntire(line)
+            val expMatch = explanationRegex.matchEntire(line)
+            when {
+                ansMatch != null -> explicitAnswerRaw = ansMatch.groupValues[1].trim()
+                expMatch != null -> explanationText = expMatch.groupValues[1].trim()
+                optMatch != null -> {
+                    val hasPrefixStar = optMatch.groupValues[1] == "*"
+                    val letter = optMatch.groupValues[2].uppercase()
+                    var optVal = optMatch.groupValues[3].trim()
+                    val hasSuffixStar = optVal.endsWith("*")
+                    if (hasSuffixStar) optVal = optVal.removeSuffix("*").trim()
+                    if (optVal.isNotBlank()) {
+                        parsedOptions.add(letter to optVal)
+                        if (hasPrefixStar || hasSuffixStar) {
+                            starredAnswerText = optVal
+                        }
+                    }
+                }
+                parsedOptions.isEmpty() -> {
+                    val cleanedPromptLine = if (idx == 0) {
+                        line.replace(Regex("""^(?:\d{1,3}[.)]\s+|Soal\s+\d{1,3}\s*[:.)]?\s+)""", RegexOption.IGNORE_CASE), "").trim()
+                    } else line
+                    if (cleanedPromptLine.isNotBlank()) promptParts.add(cleanedPromptLine)
+                }
+            }
+        }
+
+        val finalPrompt = promptParts.joinToString(" ").trim()
+        if (finalPrompt.length < 3) return@mapNotNull null
+
+        val cleanOptions = parsedOptions.map { it.second }.take(6)
+        if (cleanOptions.size >= 2) {
+            val resolvedAnswer = when {
+                !starredAnswerText.isNullOrBlank() -> starredAnswerText!!
+                !explicitAnswerRaw.isNullOrBlank() -> {
+                    val rawAns = explicitAnswerRaw!!.trim()
+                    val letterToken = Regex("""^([A-Fa-f])(?:[.)\s]|$)""").find(rawAns)?.groupValues?.get(1)?.uppercase()
+                    val byLetter = letterToken?.let { ltr ->
+                        parsedOptions.firstOrNull { it.first == ltr }?.second
+                    }
+                    byLetter ?: cleanOptions.firstOrNull { it.equals(rawAns, ignoreCase = true) } ?: cleanOptions.first()
+                }
+                else -> return@mapNotNull null
+            }
+            val isTrueFalse = cleanOptions.size == 2 &&
+                cleanOptions.any { it.equals("Benar", ignoreCase = true) } &&
+                cleanOptions.any { it.equals("Salah", ignoreCase = true) }
+            QuizQuestion(
+                category = category,
+                questionType = if (isTrueFalse) "Benar / Salah" else "Pilihan Ganda",
+                prompt = finalPrompt.take(800),
+                options = cleanOptions,
+                correctAnswer = resolvedAnswer.take(200),
+                explanation = explanationText.ifBlank { "Jawaban benar: $resolvedAnswer" }.take(1000)
+            )
+        } else if (!explicitAnswerRaw.isNullOrBlank()) {
+            val cleanAns = explicitAnswerRaw!!.trim()
+            val isTf = cleanAns.equals("Benar", ignoreCase = true) || cleanAns.equals("Salah", ignoreCase = true)
+            QuizQuestion(
+                category = category,
+                questionType = if (isTf) "Benar / Salah" else "Isian Singkat",
+                prompt = finalPrompt.take(800),
+                options = if (isTf) listOf("Benar", "Salah") else emptyList(),
+                correctAnswer = if (isTf) {
+                    if (cleanAns.equals("Salah", ignoreCase = true)) "Salah" else "Benar"
+                } else {
+                    cleanAns.take(200)
+                },
+                explanation = explanationText.ifBlank { "Jawaban benar: $cleanAns" }.take(1000)
+            )
+        } else {
+            null
+        }
     }
 }

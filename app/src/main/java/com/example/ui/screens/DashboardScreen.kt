@@ -286,7 +286,11 @@ fun DashboardScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(8.dp)) {
+                            Surface(
+                                color = Color.White.copy(alpha = 0.20f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f))
+                            ) {
                                 Text(
                                     text = if (linkedMember != null) {
                                         "Regu ${linkedMember.regu} • ${linkedMember.className}"
@@ -295,17 +299,22 @@ fun DashboardScreen(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = ScoutOnGoldContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                             if (linkedMember == null) {
-                                Surface(color = Color.White.copy(alpha = 0.2f), shape = RoundedCornerShape(8.dp)) {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.20f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f))
+                                ) {
                                     Text(
                                         text = "Putri: ${appConfig.reguPutriName} ($bougenCount)",
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
                                         color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
                             }
@@ -552,7 +561,7 @@ fun DashboardScreen(
                             }
                             DonutBreakdownChart(
                                 items = listOf(
-                                    ChartSeriesItem(appConfig.reguPutraName, meongCount.toFloat(), ScoutRed),
+                                    ChartSeriesItem(appConfig.reguPutraName, meongCount.toFloat(), primaryColor),
                                     ChartSeriesItem(appConfig.reguPutriName, bougenCount.toFloat(), ScoutGold)
                                 ),
                                 centerLabel = "Anggota",
@@ -560,7 +569,7 @@ fun DashboardScreen(
                             )
                             HorizontalBarChart(
                                 items = listOf(
-                                    ChartSeriesItem("Kehadiran ${appConfig.reguPutraName}", meongAvg, ScoutRed),
+                                    ChartSeriesItem("Kehadiran ${appConfig.reguPutraName}", meongAvg, primaryColor),
                                     ChartSeriesItem("Kehadiran ${appConfig.reguPutriName}", bougenAvg, ScoutGold)
                                 )
                             )

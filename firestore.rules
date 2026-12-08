@@ -23,21 +23,24 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
-    function isBootstrappedAdmin() {
+    function isAllowedGoogleEmail() {
       return isSignedIn() &&
              'email_verified' in request.auth.token &&
              request.auth.token.email_verified == true &&
              'email' in request.auth.token &&
-             request.auth.token.email == 'InsanBarjui@gmail.com';
+             request.auth.token.email.lower() == 'insanbarjui@gmail.com';
+    }
+
+    function isOwner(userId) {
+      return isAllowedGoogleEmail() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isAllowedGoogleEmail();
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() ||
-             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isBootstrappedAdmin();
     }
 
     function isValidTimestamp(ts) {

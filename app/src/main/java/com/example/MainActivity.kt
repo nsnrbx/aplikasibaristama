@@ -20,9 +20,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.runtime.LaunchedEffect
+import com.example.data.firebase.ALLOWED_ADMIN_EMAIL
 import com.example.data.firebase.BaristamaRepository
 import com.example.data.firebase.OnlineMemberSession
 import com.example.data.firebase.authStateFlow
+import com.example.data.firebase.isAllowedAdminEmail
 import com.example.data.firebase.signOut
 import com.example.data.local.LocalPortalCache
 import com.example.data.model.BaristamaAppConfig
@@ -101,6 +104,17 @@ private fun AppContent() {
     }
     var authScreenConfig by remember { mutableStateOf(portalCache.load().appConfig) }
 
+    LaunchedEffect(firebaseUser?.uid, firebaseUser?.email) {
+        val current = firebaseUser
+        if (current != null && !isAllowedAdminEmail(current.email)) {
+            val rejectedEmail = current.email.orEmpty()
+            authErrorMessage = "Akses ditolak ($rejectedEmail). Hanya akun resmi $ALLOWED_ADMIN_EMAIL yang dapat mengakses Portal Admin."
+            openAdminPortal = true
+            lockedToAuthScreen = true
+            signOut(credentialManager, scope)
+        }
+    }
+
     when {
         activePinSession != null -> {
             val pinSession = activePinSession!!
@@ -165,7 +179,7 @@ private fun AppContent() {
             }
         }
 
-        firebaseUser != null && !lockedToAuthScreen -> {
+        firebaseUser != null && isAllowedAdminEmail(firebaseUser?.email) && !lockedToAuthScreen -> {
             val currentUser = firebaseUser!!
             key("google_${currentUser.uid}") {
                 val viewModel: BaristamaViewModel = viewModel(
