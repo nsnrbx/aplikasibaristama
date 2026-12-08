@@ -80,6 +80,7 @@ import com.example.ui.components.ChartSeriesItem
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.DonutBreakdownChart
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.HorizontalBarChart
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
@@ -209,12 +210,13 @@ fun DashboardScreen(
     ) {
         // Hero Identity Banner
         item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = primaryColor),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            FadeInBlock {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = primaryColor),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     val heroBannerModel = remember(appConfig.customHeroBannerUri) {
                         decodePhotoModel(appConfig.customHeroBannerUri)
@@ -322,15 +324,17 @@ fun DashboardScreen(
                     }
                 }
             }
+            }
         }
 
         if (isStudent) {
             // STUDENT DASHBOARD: Scan Presensi & Profil shortcuts + Student-relevant cards
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                FadeInBlock(delayMillis = 30) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                     StatMetricCard(
                         title = "Scan Presensi",
                         value = "QR",
@@ -354,13 +358,15 @@ fun DashboardScreen(
                             .clickable { onNavigate(NavMenu.PROFILE) }
                     )
                 }
+                }
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                FadeInBlock(delayMillis = 60) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                     val completedMats = materials.count { it.completed }
                     StatMetricCard(
                         title = "Pusat Belajar",
@@ -383,20 +389,22 @@ fun DashboardScreen(
                             .clickable { onNavigate(NavMenu.QUIZ) }
                     )
                 }
+                }
             }
 
             if (linkedMember != null) {
                 val ownStat = memberStats.firstOrNull { it.member.id == linkedMember.id }
                 item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                        modifier = Modifier.animateContentSize(
-                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                        )
-                    ) {
+                    FadeInBlock(delayMillis = 90) {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            modifier = Modifier.animateContentSize(
+                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                            )
+                        ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             SectionHeader("Kehadiran Saya", "${linkedMember.nia} • ${linkedMember.roleInRegu}")
                             Text(
@@ -409,32 +417,37 @@ fun DashboardScreen(
                             )
                         }
                     }
+                    }
                 }
             }
         } else {
             // ADMIN / PEMBINA DASHBOARD
             item {
-                BaristamaSegmentedTabs(
-                    tabs = listOf(
-                        PillTabItem("Semua"),
-                        PillTabItem("Semester"),
-                        PillTabItem("Bulan Ini")
-                    ),
-                    selectedIndex = periodTabIndex,
-                    onSelect = { periodTabIndex = it }
-                )
+                FadeInBlock(delayMillis = 30) {
+                    BaristamaSegmentedTabs(
+                        tabs = listOf(
+                            PillTabItem("Semua"),
+                            PillTabItem("Semester"),
+                            PillTabItem("Bulan Ini")
+                        ),
+                        selectedIndex = periodTabIndex,
+                        onSelect = { periodTabIndex = it }
+                    )
+                }
             }
 
             item {
-                SectionHeader(
-                    title = "Statistik Keanggotaan",
-                    subtitle = if (classGroups.isEmpty()) {
-                        if (alumniCount > 0) "Aktif kosong • $alumniCount alumni tercatat." else "Belum ada anggota terdaftar. Tambah di menu Data Anggota."
-                    } else {
-                        val alumniSuffix = if (alumniCount > 0) " • Alumni ($alumniCount)" else ""
-                        "Per kelas: ${classGroups.entries.joinToString(" • ") { "${it.key} (${it.value.size})" }}$alumniSuffix"
-                    }
-                )
+                FadeInBlock(delayMillis = 50) {
+                    Column {
+                        SectionHeader(
+                            title = "Statistik Keanggotaan",
+                            subtitle = if (classGroups.isEmpty()) {
+                                if (alumniCount > 0) "Aktif kosong • $alumniCount alumni tercatat." else "Belum ada anggota terdaftar. Tambah di menu Data Anggota."
+                            } else {
+                                val alumniSuffix = if (alumniCount > 0) " • Alumni ($alumniCount)" else ""
+                                "Per kelas: ${classGroups.entries.joinToString(" • ") { "${it.key} (${it.value.size})" }}$alumniSuffix"
+                            }
+                        )
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -457,35 +470,42 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-            }
-
-            item {
-                SectionHeader(
-                    title = "Rekap Latihan Terakhir",
-                    subtitle = latestSession?.let { "${DateUtils.formatDdMmYyyy(it.date)} — ${it.topic}" } ?: "Belum ada sesi absensi latihan",
-                    trailing = {
-                        TextButton(onClick = { onNavigate(NavMenu.ATTENDANCE) }) {
-                            Text("Isi Absensi")
-                        }
                     }
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MiniStatusBox("Hadir", todayHadir, StatusHadir, Modifier.weight(1f))
-                    MiniStatusBox("Izin", todayIzin, StatusIzin, Modifier.weight(1f))
-                    MiniStatusBox("Sakit", todaySakit, StatusSakit, Modifier.weight(1f))
-                    MiniStatusBox("Alpa", todayAlpa, StatusAlpa, Modifier.weight(1f))
                 }
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                FadeInBlock {
+                    Column {
+                        SectionHeader(
+                            title = "Rekap Latihan Terakhir",
+                            subtitle = latestSession?.let { "${DateUtils.formatDdMmYyyy(it.date)} — ${it.topic}" } ?: "Belum ada sesi absensi latihan",
+                            trailing = {
+                                TextButton(onClick = { onNavigate(NavMenu.ATTENDANCE) }) {
+                                    Text("Isi Absensi")
+                                }
+                            }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MiniStatusBox("Hadir", todayHadir, StatusHadir, Modifier.weight(1f))
+                            MiniStatusBox("Izin", todayIzin, StatusIzin, Modifier.weight(1f))
+                            MiniStatusBox("Sakit", todaySakit, StatusSakit, Modifier.weight(1f))
+                            MiniStatusBox("Alpa", todayAlpa, StatusAlpa, Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            item {
+                FadeInBlock {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                     Card(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(20.dp),
@@ -540,20 +560,22 @@ fun DashboardScreen(
                             )
                         }
                     }
+                    }
                 }
             }
 
             if (monthlyTrend.isNotEmpty() || members.isNotEmpty()) {
                 item {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                        modifier = Modifier.animateContentSize(
-                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                        )
-                    ) {
+                    FadeInBlock {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            modifier = Modifier.animateContentSize(
+                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                            )
+                        ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeader("Komposisi & Perkembangan Kehadiran", "Gudep 22.119 (Putra) & 22.120 (Putri)")
                             if (monthlyTrend.isNotEmpty()) {
@@ -575,21 +597,23 @@ fun DashboardScreen(
                             )
                         }
                     }
+                    }
                 }
             }
         }
 
         // Next Training & Agenda (Visible to both Admin & Students)
         item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onNavigate(NavMenu.AGENDA) },
-                shape = RoundedCornerShape(20.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-            ) {
+            FadeInBlock {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigate(NavMenu.AGENDA) },
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -618,18 +642,20 @@ fun DashboardScreen(
                         )
                     }
                 }
+                }
             }
         }
 
         // Mini Activity Calendar
         if (agenda.isNotEmpty()) {
             item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                ) {
+                FadeInBlock {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader(
                             title = "Agenda Kegiatan Mendatang",
@@ -664,21 +690,23 @@ fun DashboardScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
 
         // Coach Announcements
         item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                modifier = Modifier.animateContentSize(
-                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                )
-            ) {
+            FadeInBlock {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier.animateContentSize(
+                        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                    )
+                ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(
                         title = "Pengumuman Pembina",
@@ -725,6 +753,7 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

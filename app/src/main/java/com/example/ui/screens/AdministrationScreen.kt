@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppRole
 import com.example.data.model.BaristamaAppConfig
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.viewmodel.BaristamaViewModel
@@ -107,95 +108,107 @@ fun AdministrationScreen(viewModel: BaristamaViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            SectionHeader(
-                title = "Administrasi Digital Gugus Depan",
-                subtitle = "Ekspor Buku Induk, Daftar Hadir, Kegiatan, Inventaris & Laporan PDF/Excel"
-            )
+            FadeInBlock {
+                SectionHeader(
+                    title = "Administrasi Digital Gugus Depan",
+                    subtitle = "Ekspor Buku Induk, Daftar Hadir, Kegiatan, Inventaris & Laporan PDF/Excel"
+                )
+            }
         }
 
         item {
-            val activeMembers = members.filter { !it.isAlumni }
-            val alumniCount = members.count { it.isAlumni }
-            AdminBookCard(
-                icon = Icons.Rounded.Book,
-                title = "Buku Induk Anggota",
-                summary = "${activeMembers.size} aktif (Putra: ${activeMembers.count { it.gender == "Putra" }}, Putri: ${activeMembers.count { it.gender == "Putri" }})${if (alumniCount > 0) " • $alumniCount alumni" else ""}",
-                onExportPdf = {
-                    pendingReportType = "INDUK"
-                    pdfLauncher.launch("Buku_Induk_Anggota_${appConfig.appName}.pdf")
-                },
-                onExportCsv = {
-                    pendingReportType = "INDUK"
-                    csvLauncher.launch("Buku_Induk_Anggota_${appConfig.appName}.csv")
-                }
-            )
+            FadeInBlock(delayMillis = 30) {
+                val activeMembers = members.filter { !it.isAlumni }
+                val alumniCount = members.count { it.isAlumni }
+                AdminBookCard(
+                    icon = Icons.Rounded.Book,
+                    title = "Buku Induk Anggota",
+                    summary = "${activeMembers.size} aktif (Putra: ${activeMembers.count { it.gender == "Putra" }}, Putri: ${activeMembers.count { it.gender == "Putri" }})${if (alumniCount > 0) " • $alumniCount alumni" else ""}",
+                    onExportPdf = {
+                        pendingReportType = "INDUK"
+                        pdfLauncher.launch("Buku_Induk_Anggota_${appConfig.appName}.pdf")
+                    },
+                    onExportCsv = {
+                        pendingReportType = "INDUK"
+                        csvLauncher.launch("Buku_Induk_Anggota_${appConfig.appName}.csv")
+                    }
+                )
+            }
         }
 
         item {
-            AdminBookCard(
-                icon = Icons.Rounded.FactCheck,
-                title = "Buku Daftar Hadir & Kegiatan Latihan",
-                summary = "${sessions.size} pertemuan latihan • ${records.size} catatan kehadiran",
-                onExportPdf = {
-                    pendingReportType = "HADIR"
-                    pdfLauncher.launch("Buku_Daftar_Hadir_${appConfig.appName}.pdf")
-                },
-                onExportCsv = {
-                    pendingReportType = "HADIR"
-                    csvLauncher.launch("Buku_Daftar_Hadir_${appConfig.appName}.csv")
-                }
-            )
+            FadeInBlock(delayMillis = 60) {
+                AdminBookCard(
+                    icon = Icons.Rounded.FactCheck,
+                    title = "Buku Daftar Hadir & Kegiatan Latihan",
+                    summary = "${sessions.size} pertemuan latihan • ${records.size} catatan kehadiran",
+                    onExportPdf = {
+                        pendingReportType = "HADIR"
+                        pdfLauncher.launch("Buku_Daftar_Hadir_${appConfig.appName}.pdf")
+                    },
+                    onExportCsv = {
+                        pendingReportType = "HADIR"
+                        csvLauncher.launch("Buku_Daftar_Hadir_${appConfig.appName}.csv")
+                    }
+                )
+            }
         }
 
         item {
-            AdminBookCard(
-                icon = Icons.Rounded.Inventory2,
-                title = "Buku Inventaris Perlengkapan",
-                summary = "${inventory.size} jenis barang • ${inventory.sumOf { it.quantity }} total unit",
-                onExportPdf = {
-                    pendingReportType = "INVENTARIS"
-                    pdfLauncher.launch("Buku_Inventaris_${appConfig.appName}.pdf")
-                },
-                onExportCsv = {
-                    pendingReportType = "INVENTARIS"
-                    csvLauncher.launch("Buku_Inventaris_${appConfig.appName}.csv")
-                }
-            )
+            FadeInBlock(delayMillis = 90) {
+                AdminBookCard(
+                    icon = Icons.Rounded.Inventory2,
+                    title = "Buku Inventaris Perlengkapan",
+                    summary = "${inventory.size} jenis barang • ${inventory.sumOf { it.quantity }} total unit",
+                    onExportPdf = {
+                        pendingReportType = "INVENTARIS"
+                        pdfLauncher.launch("Buku_Inventaris_${appConfig.appName}.pdf")
+                    },
+                    onExportCsv = {
+                        pendingReportType = "INVENTARIS"
+                        csvLauncher.launch("Buku_Inventaris_${appConfig.appName}.csv")
+                    }
+                )
+            }
         }
 
         item {
-            val pembinaList = staff.filter { it.appRole.name != "ANGGOTA" }
-            AdminBookCard(
-                icon = Icons.Rounded.SupervisorAccount,
-                title = "Data Pembina & Data Regu",
-                summary = "${pembinaList.size} Pembina/Admin • 2 Regu (${appConfig.reguPutraName} & ${appConfig.reguPutriName})",
-                onExportPdf = {
-                    pendingReportType = "PEMBINA"
-                    pdfLauncher.launch("Data_Pembina_Regu_${appConfig.appName}.pdf")
-                },
-                onExportCsv = {
-                    pendingReportType = "PEMBINA"
-                    csvLauncher.launch("Data_Pembina_Regu_${appConfig.appName}.csv")
-                }
-            )
+            FadeInBlock {
+                val pembinaList = staff.filter { it.appRole.name != "ANGGOTA" }
+                AdminBookCard(
+                    icon = Icons.Rounded.SupervisorAccount,
+                    title = "Data Pembina & Data Regu",
+                    summary = "${pembinaList.size} Pembina/Admin • 2 Regu (${appConfig.reguPutraName} & ${appConfig.reguPutriName})",
+                    onExportPdf = {
+                        pendingReportType = "PEMBINA"
+                        pdfLauncher.launch("Data_Pembina_Regu_${appConfig.appName}.pdf")
+                    },
+                    onExportCsv = {
+                        pendingReportType = "PEMBINA"
+                        csvLauncher.launch("Data_Pembina_Regu_${appConfig.appName}.csv")
+                    }
+                )
+            }
         }
 
         item {
-            val totalTrophies = achievements.sumOf { it.trophyCount.coerceAtLeast(1L) }
-            val currentYear = DateUtils.currentMonthYearPairs().first
-            AdminBookCard(
-                icon = Icons.Rounded.Groups,
-                title = "Laporan Bulanan, Semester & Tahunan",
-                summary = "Ringkasan terpadu keanggotaan, kehadiran, latihan, dan prestasi ($totalTrophies piala dari ${achievements.size} lomba)",
-                onExportPdf = {
-                    pendingReportType = "TAHUNAN"
-                    pdfLauncher.launch("Laporan_Terpadu_${appConfig.appName}_$currentYear.pdf")
-                },
-                onExportCsv = {
-                    pendingReportType = "TAHUNAN"
-                    csvLauncher.launch("Laporan_Terpadu_${appConfig.appName}_$currentYear.csv")
-                }
-            )
+            FadeInBlock {
+                val totalTrophies = achievements.sumOf { it.trophyCount.coerceAtLeast(1L) }
+                val currentYear = DateUtils.currentMonthYearPairs().first
+                AdminBookCard(
+                    icon = Icons.Rounded.Groups,
+                    title = "Laporan Bulanan, Semester & Tahunan",
+                    summary = "Ringkasan terpadu keanggotaan, kehadiran, latihan, dan prestasi ($totalTrophies piala dari ${achievements.size} lomba)",
+                    onExportPdf = {
+                        pendingReportType = "TAHUNAN"
+                        pdfLauncher.launch("Laporan_Terpadu_${appConfig.appName}_$currentYear.pdf")
+                    },
+                    onExportCsv = {
+                        pendingReportType = "TAHUNAN"
+                        csvLauncher.launch("Laporan_Terpadu_${appConfig.appName}_$currentYear.csv")
+                    }
+                )
+            }
         }
     }
 }

@@ -869,8 +869,22 @@ test("PDF learning materials, pdfChunks, trophyCount, and 7 custom appConfig ima
       studentAllowAchievements: true,
       studentAllowGallery: true,
       studentAllowQrCard: true,
+      appUpdateUrl: "https://drive.google.com/file/d/sample/view",
+      latestAppVersionCode: 14,
+      latestAppVersionName: "2.12",
+      appApkFileName: "Baristama-v2.12.apk",
+      appApkFileSizeBytes: 33554432,
+      appApkChunkCount: 75,
+      appApkUpdateId: "apk_14",
       createdAt: past,
       updatedAt: past,
+    })
+  );
+
+  await assertFails(
+    base.collection("appConfig").doc("main").update({
+      latestAppVersionCode: 0,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
@@ -1038,4 +1052,72 @@ test("memberPresence allows student heartbeat writes, Admin/owner reads, and blo
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("memberPresence").doc("mem_1").delete()
   );
+});
+
+test("appUpdates and APK chunks allow Admin upload/delete, student workspace read, and block unauthorized writes", async () => {
+  const past = new Date(Date.now() - 4000);
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Admin Gudep",
+      workspaceInitialized: true,
+      createdAt: past,
+      updatedAt: past,
+    });
+  });
+
+  const aliceDb = authorizedAdminContext().firestore();
+  const bobDb = unauthorizedUserContext().firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const updateRef = aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14");
+  await assertSucceeds(
+    updateRef.set({
+      userId: ALICE_UID,
+      updateId: "apk_14",
+      fileName: "Baristama-2.12.apk",
+      fileSizeBytes: 32000000,
+      versionCode: 14,
+      versionName: "2.12",
+      chunkCount: 72,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    updateRef.collection("chunks").doc("0").set({
+      userId: ALICE_UID,
+      updateId: "apk_14",
+      chunkIndex: 0,
+      chunkData: "UEsDBBQAAAAIA",
+      createdAt: past,
+    })
+  );
+
+  // Student PIN session (workspaceExists) & public reader can download APK metadata and chunks
+  await assertSucceeds(
+    unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").get()
+  );
+  await assertSucceeds(
+    unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").collection("chunks").doc("0").get()
+  );
+
+  // Unauthorized users / students cannot overwrite or delete APK updates
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").delete()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").collection("chunks").doc("0").set({
+      userId: ALICE_UID,
+      updateId: "apk_14",
+      chunkIndex: 0,
+      chunkData: "AAAA",
+      createdAt: past,
+    })
+  );
+
+  // Admin can delete chunks & parent update doc
+  await assertSucceeds(updateRef.collection("chunks").doc("0").delete());
+  await assertSucceeds(updateRef.delete());
 });

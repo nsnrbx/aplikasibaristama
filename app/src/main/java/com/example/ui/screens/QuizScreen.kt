@@ -4,6 +4,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -101,6 +106,7 @@ import com.example.ui.components.CategoryTabsEditorDialog
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.ScoutSymbolIllustration
@@ -306,7 +312,14 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
 
-                when (setupTab) {
+                AnimatedContent(
+                    targetState = setupTab,
+                    transitionSpec = {
+                        fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+                    },
+                    label = "quiz_setup_tab_fade"
+                ) { currentTab ->
+                when (currentTab) {
                     0 -> {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -314,10 +327,11 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             item {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
-                                ) {
+                                FadeInBlock {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
                                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         val quizBannerModel = remember(appConfig.customQuizImageUri) {
                                             decodePhotoModel(appConfig.customQuizImageUri)
@@ -473,6 +487,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                     }
@@ -484,59 +499,66 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item {
-                                SectionHeader(
-                                    title = "Papan Peringkat & Riwayat Nilai",
-                                    subtitle = if (leaderboardCategory == "Semua") {
-                                        "Akumulasi total skor seluruh materi yang dikerjakan tiap siswa"
-                                    } else {
-                                        "Menampilkan skor terbaik tiap peserta pada materi $leaderboardCategory"
-                                    },
-                                    trailing = if (canManageQuiz && rankedLeaderboard.isNotEmpty()) {
-                                        {
-                                            OutlinedButton(
-                                                onClick = { showClearLeaderboardConfirm = true },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.testTag("clear_quiz_leaderboard_button")
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.DeleteSweep,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Hapus Riwayat", color = MaterialTheme.colorScheme.error)
+                                FadeInBlock {
+                                    SectionHeader(
+                                        title = "Papan Peringkat & Riwayat Nilai",
+                                        subtitle = if (leaderboardCategory == "Semua") {
+                                            "Akumulasi total skor seluruh materi yang dikerjakan tiap siswa"
+                                        } else {
+                                            "Menampilkan skor terbaik tiap peserta pada materi $leaderboardCategory"
+                                        },
+                                        trailing = if (canManageQuiz && rankedLeaderboard.isNotEmpty()) {
+                                            {
+                                                OutlinedButton(
+                                                    onClick = { showClearLeaderboardConfirm = true },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.testTag("clear_quiz_leaderboard_button")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.DeleteSweep,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Hapus Riwayat", color = MaterialTheme.colorScheme.error)
+                                                }
                                             }
-                                        }
-                                    } else null
-                                )
+                                        } else null
+                                    )
+                                }
                             }
                             item {
-                                EditableCategoryTabSection(
-                                    title = "Kelompok Materi Kuis",
-                                    categories = quizCategories,
-                                    selectedCategory = leaderboardCategory,
-                                    canEditTabs = canEditTabs,
-                                    allLabel = "Semua",
-                                    wrapTabs = true,
-                                    onSelectCategory = { leaderboardCategory = it },
-                                    onEditTabsClick = { showEditTabsDialog = true },
-                                    countsByCategory = attemptCountsByCategory
-                                )
+                                FadeInBlock(delayMillis = 30) {
+                                    EditableCategoryTabSection(
+                                        title = "Kelompok Materi Kuis",
+                                        categories = quizCategories,
+                                        selectedCategory = leaderboardCategory,
+                                        canEditTabs = canEditTabs,
+                                        allLabel = "Semua",
+                                        wrapTabs = true,
+                                        onSelectCategory = { leaderboardCategory = it },
+                                        onEditTabsClick = { showEditTabsDialog = true },
+                                        countsByCategory = attemptCountsByCategory
+                                    )
+                                }
                             }
                             if (rankedLeaderboard.isEmpty()) {
                                 item {
-                                    EmptyStatePanel(
-                                        icon = Icons.Rounded.EmojiEvents,
-                                        title = if (leaderboardCategory == "Semua") "Belum ada riwayat skor kuis" else "Belum ada skor di tab $leaderboardCategory",
-                                        subtitle = "Selesaikan kuis di tab Mulai Kuis untuk masuk ke papan peringkat."
-                                    )
+                                    FadeInBlock(delayMillis = 60) {
+                                        EmptyStatePanel(
+                                            icon = Icons.Rounded.EmojiEvents,
+                                            title = if (leaderboardCategory == "Semua") "Belum ada riwayat skor kuis" else "Belum ada skor di tab $leaderboardCategory",
+                                            subtitle = "Selesaikan kuis di tab Mulai Kuis untuk masuk ke papan peringkat."
+                                        )
+                                    }
                                 }
                             } else {
                                 itemsIndexed(
                                     rankedLeaderboard,
                                     key = { _, item -> item.entryKey }
                                 ) { idx, entry ->
+                                    FadeInBlock {
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -598,6 +620,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             }
                                         }
                                     }
+                                    }
                                 }
                             }
                         }
@@ -617,47 +640,54 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item {
-                                SectionHeader(
-                                    title = "Kelola Bank Soal Kuis",
-                                    subtitle = "Admin & Pembina dapat menambah, mengubah, atau menghapus soal kuis",
-                                    trailing = {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                editingQuestion = null
-                                                showQuestionDialog = true
-                                            },
-                                            modifier = Modifier.testTag("add_quiz_question_button")
-                                        ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Tambah")
+                                FadeInBlock {
+                                    SectionHeader(
+                                        title = "Kelola Bank Soal Kuis",
+                                        subtitle = "Admin & Pembina dapat menambah, mengubah, atau menghapus soal kuis",
+                                        trailing = {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    editingQuestion = null
+                                                    showQuestionDialog = true
+                                                },
+                                                modifier = Modifier.testTag("add_quiz_question_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Tambah")
+                                            }
                                         }
-                                    }
-                                )
+                                    )
+                                }
                             }
                             item {
-                                EditableCategoryTabSection(
-                                    title = "Tab Pengelompokan Kuis",
-                                    categories = quizCategories,
-                                    selectedCategory = bankCategory,
-                                    canEditTabs = canEditTabs,
-                                    allLabel = null,
-                                    wrapTabs = true,
-                                    countsByCategory = questionCountsByCategory,
-                                    onSelectCategory = { bankCategory = it },
-                                    onEditTabsClick = { showEditTabsDialog = true }
-                                )
+                                FadeInBlock(delayMillis = 30) {
+                                    EditableCategoryTabSection(
+                                        title = "Tab Pengelompokan Kuis",
+                                        categories = quizCategories,
+                                        selectedCategory = bankCategory,
+                                        canEditTabs = canEditTabs,
+                                        allLabel = null,
+                                        wrapTabs = true,
+                                        countsByCategory = questionCountsByCategory,
+                                        onSelectCategory = { bankCategory = it },
+                                        onEditTabsClick = { showEditTabsDialog = true }
+                                    )
+                                }
                             }
                             if (bankList.isEmpty()) {
                                 item {
-                                    EmptyStatePanel(
-                                        icon = Icons.AutoMirrored.Rounded.LibraryBooks,
-                                        title = "Belum ada soal pada kategori ini",
-                                        subtitle = "Ketuk Tambah untuk membuat pertanyaan kuis baru."
-                                    )
+                                    FadeInBlock(delayMillis = 60) {
+                                        EmptyStatePanel(
+                                            icon = Icons.AutoMirrored.Rounded.LibraryBooks,
+                                            title = "Belum ada soal pada kategori ini",
+                                            subtitle = "Ketuk Tambah untuk membuat pertanyaan kuis baru."
+                                        )
+                                    }
                                 }
                             } else {
                                 items(bankList, key = { it.id }) { q ->
+                                    FadeInBlock {
                                     Card(
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                         border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -713,10 +743,12 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
                                             }
                                         }
                                     }
+                                    }
                                 }
                             }
                         }
                     }
+                }
                 }
             }
         }

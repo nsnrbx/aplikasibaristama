@@ -3,6 +3,11 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -88,6 +93,7 @@ import com.example.ui.components.AttendanceStatusPill
 import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PillTabItem
 import com.example.ui.theme.LocalBaristamaConfig
 import com.example.ui.theme.StatusAlpa
@@ -360,7 +366,14 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         )
 
-        if (selectedTab == 0) {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+            },
+            label = "attendance_tab_fade"
+        ) { currentTab ->
+        if (currentTab == 0) {
             val hadirCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.HADIR }
             val izinCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.IZIN }
             val sakitCount = filteredMembers.count { (draftStatuses[it.id] ?: AttendanceStatus.HADIR) == AttendanceStatus.SAKIT }
@@ -372,10 +385,11 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
+                    FadeInBlock {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -606,15 +620,17 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                             }
                         }
                     }
+                    }
                 }
 
                 // Ringkasan Kehadiran & Pantau Scan QR Masuk
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = StatusHadirContainer.copy(alpha = 0.42f)),
-                        border = BorderStroke(1.dp, StatusHadir.copy(alpha = 0.35f)),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
+                    FadeInBlock(delayMillis = 40) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = StatusHadirContainer.copy(alpha = 0.42f)),
+                            border = BorderStroke(1.dp, StatusHadir.copy(alpha = 0.35f)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -698,47 +714,53 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                             }
                         }
                     }
+                    }
                 }
 
                 if (filteredMembers.isNotEmpty()) {
                     item {
-                        OutlinedTextField(
-                            value = memberSearchQuery,
-                            onValueChange = { memberSearchQuery = it },
-                            label = { Text("Cari Anggota untuk Presensi Manual") },
-                            placeholder = { Text("Ketik nama, NIA, atau regu...") },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (memberSearchQuery.isNotBlank()) {
-                                    IconButton(onClick = { memberSearchQuery = "" }) {
-                                        Icon(Icons.Rounded.Clear, contentDescription = "Hapus pencarian")
+                        FadeInBlock(delayMillis = 60) {
+                            OutlinedTextField(
+                                value = memberSearchQuery,
+                                onValueChange = { memberSearchQuery = it },
+                                label = { Text("Cari Anggota untuk Presensi Manual") },
+                                placeholder = { Text("Ketik nama, NIA, atau regu...") },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                trailingIcon = {
+                                    if (memberSearchQuery.isNotBlank()) {
+                                        IconButton(onClick = { memberSearchQuery = "" }) {
+                                            Icon(Icons.Rounded.Clear, contentDescription = "Hapus pencarian")
+                                        }
                                     }
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("attendance_member_search_input")
-                        )
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("attendance_member_search_input")
+                            )
+                        }
                     }
                 }
 
                 if (visibleMembers.isEmpty()) {
                     item {
-                        EmptyStatePanel(
-                            icon = Icons.Rounded.FactCheck,
-                            title = if (filteredMembers.isEmpty()) "Belum ada anggota aktif" else "Anggota tidak ditemukan",
-                            subtitle = if (filteredMembers.isEmpty()) {
-                                "Tambahkan anggota di menu Data Anggota terlebih dahulu untuk mulai mencatat absensi."
-                            } else {
-                                "Ubah kata kunci pencarian atau filter regu/kelas."
-                            }
-                        )
+                        FadeInBlock {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.FactCheck,
+                                title = if (filteredMembers.isEmpty()) "Belum ada anggota aktif" else "Anggota tidak ditemukan",
+                                subtitle = if (filteredMembers.isEmpty()) {
+                                    "Tambahkan anggota di menu Data Anggota terlebih dahulu untuk mulai mencatat absensi."
+                                } else {
+                                    "Ubah kata kunci pencarian atau filter regu/kelas."
+                                }
+                            )
+                        }
                     }
                 } else {
                     items(visibleMembers, key = { it.id }) { member ->
                         val status = draftStatuses[member.id] ?: AttendanceStatus.HADIR
                         val note = draftNotes[member.id].orEmpty()
+                        FadeInBlock {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -817,6 +839,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -829,27 +852,31 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
             ) {
                 if (sessions.isNotEmpty() || allRecords.isNotEmpty()) {
                     item {
-                        OutlinedButton(
-                            onClick = { showClearAllAttendanceConfirm = true },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("clear_all_attendance_button")
-                        ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Bersihkan Semua Data Presensi")
+                        FadeInBlock {
+                            OutlinedButton(
+                                onClick = { showClearAllAttendanceConfirm = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("clear_all_attendance_button")
+                            ) {
+                                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Bersihkan Semua Data Presensi")
+                            }
                         }
                     }
                 }
                 if (sessions.isEmpty()) {
                     item {
-                        EmptyStatePanel(
-                            icon = Icons.Rounded.History,
-                            title = "Belum ada riwayat absensi",
-                            subtitle = "Sesi absensi yang Anda simpan akan muncul di tab ini."
-                        )
+                        FadeInBlock {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.History,
+                                title = "Belum ada riwayat absensi",
+                                subtitle = "Sesi absensi yang Anda simpan akan muncul di tab ini."
+                            )
+                        }
                     }
                 } else {
                     items(sessions, key = { it.id }) { session ->
@@ -866,6 +893,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                         val hadirRecs = sesRecs.filter { it.attendanceStatus == AttendanceStatus.HADIR }
                         val absentRecs = sesRecs.filter { it.attendanceStatus != AttendanceStatus.HADIR }
 
+                        FadeInBlock {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -938,9 +966,11 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
+        }
         }
     }
 

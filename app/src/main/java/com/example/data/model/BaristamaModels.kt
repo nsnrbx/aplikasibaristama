@@ -747,6 +747,13 @@ data class BaristamaAppConfig(
     val agendaCategories: List<String> = emptyList(),
     val inventoryCategories: List<String> = emptyList(),
     val quizQuestionCounts: List<Long> = emptyList(),
+    val appUpdateUrl: String = "",
+    val latestAppVersionCode: Long = 1L,
+    val latestAppVersionName: String = "",
+    val appApkFileName: String = "",
+    val appApkFileSizeBytes: Long = 0L,
+    val appApkChunkCount: Long = 0L,
+    val appApkUpdateId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -764,6 +771,28 @@ data class BaristamaAppConfig(
 
     val resolvedQuizQuestionCounts: List<Int>
         get() = sanitizeQuestionCounts(quizQuestionCounts)
+
+    val normalizedUpdateUrl: String
+        get() = appUpdateUrl.trim()
+
+    val hasValidUpdateUrl: Boolean
+        get() = normalizedUpdateUrl.startsWith("http://", ignoreCase = true) ||
+            normalizedUpdateUrl.startsWith("https://", ignoreCase = true)
+
+    val hasDirectApk: Boolean
+        get() = appApkUpdateId.isNotBlank() && appApkChunkCount > 0L && appApkFileSizeBytes > 0L
+
+    val hasAnyUpdateSource: Boolean
+        get() = hasDirectApk || hasValidUpdateUrl
+
+    fun isNewerThan(installedVersionCode: Int, installedVersionName: String): Boolean {
+        if (!hasAnyUpdateSource) return false
+        val installedCodeLong = installedVersionCode.toLong()
+        if (latestAppVersionCode < installedCodeLong) return false
+        if (latestAppVersionCode > installedCodeLong) return true
+        val remoteName = latestAppVersionName.trim()
+        return remoteName.isNotBlank() && remoteName != installedVersionName.trim()
+    }
 
     fun toSaveMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
@@ -797,6 +826,13 @@ data class BaristamaAppConfig(
         put("agendaCategories", resolvedAgendaCategories)
         put("inventoryCategories", resolvedInventoryCategories)
         put("quizQuestionCounts", resolvedQuizQuestionCounts.map { it.toLong() })
+        put("appUpdateUrl", appUpdateUrl.trim().take(500))
+        put("latestAppVersionCode", latestAppVersionCode.coerceIn(1L, 1_000_000L))
+        put("latestAppVersionName", latestAppVersionName.trim().take(40))
+        put("appApkFileName", appApkFileName.trim().take(120))
+        put("appApkFileSizeBytes", appApkFileSizeBytes.coerceIn(0L, 120_000_000L))
+        put("appApkChunkCount", appApkChunkCount.coerceIn(0L, 250L))
+        put("appApkUpdateId", appApkUpdateId.trim().take(80))
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -832,6 +868,13 @@ data class BaristamaAppConfig(
         put("agendaCategories", resolvedAgendaCategories)
         put("inventoryCategories", resolvedInventoryCategories)
         put("quizQuestionCounts", resolvedQuizQuestionCounts.map { it.toLong() })
+        put("appUpdateUrl", appUpdateUrl.trim().take(500))
+        put("latestAppVersionCode", latestAppVersionCode.coerceIn(1L, 1_000_000L))
+        put("latestAppVersionName", latestAppVersionName.trim().take(40))
+        put("appApkFileName", appApkFileName.trim().take(120))
+        put("appApkFileSizeBytes", appApkFileSizeBytes.coerceIn(0L, 120_000_000L))
+        put("appApkChunkCount", appApkChunkCount.coerceIn(0L, 250L))
+        put("appApkUpdateId", appApkUpdateId.trim().take(80))
         put("updatedAt", FieldValue.serverTimestamp())
     }
 

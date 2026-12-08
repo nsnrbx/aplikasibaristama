@@ -3,7 +3,10 @@ package com.example.ui.components
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,13 +40,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +57,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.AppRole
@@ -654,4 +662,41 @@ fun DeleteConfirmDialog(
         }
     )
 }
+
+@Composable
+fun FadeInBlock(
+    modifier: Modifier = Modifier,
+    delayMillis: Int = 0,
+    durationMillis: Int = 240,
+    offsetYDp: Dp = 6.dp,
+    content: @Composable () -> Unit
+) {
+    val alpha = androidx.compose.runtime.remember { Animatable(0f) }
+    val offsetPx = with(LocalDensity.current) { offsetYDp.toPx() }
+    val translation = androidx.compose.runtime.remember { Animatable(offsetPx) }
+    LaunchedEffect(Unit) {
+        if (delayMillis > 0) delay(delayMillis.toLong())
+        launch {
+            alpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = durationMillis, easing = FastOutSlowInEasing)
+            )
+        }
+        launch {
+            translation.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = durationMillis, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            this.alpha = alpha.value
+            this.translationY = translation.value
+        }
+    ) {
+        content()
+    }
+}
+
 

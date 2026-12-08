@@ -1,6 +1,7 @@
 package com.example.util
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -14,6 +15,10 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import androidx.core.content.FileProvider
+import com.example.data.model.AppRole
+import com.example.data.model.ScoutMember
+import com.example.data.model.StaffAccount
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
@@ -114,6 +119,242 @@ object ExportUtils {
             pdf.writeTo(out)
         } ?: error("Tidak dapat membuka berkas tujuan PDF")
         pdf.close()
+    }
+
+    fun writeStudentPinPdfReport(
+        context: Context,
+        uri: Uri,
+        appName: String,
+        schoolName: String,
+        gudepNumber: String,
+        accounts: List<StaffAccount>,
+        members: List<ScoutMember>
+    ): Result<Unit> = runCatching {
+        val pdf = createStudentPinPdfDocument(
+            appName = appName,
+            schoolName = schoolName,
+            gudepNumber = gudepNumber,
+            accounts = accounts,
+            members = members
+        )
+        try {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                pdf.writeTo(out)
+            } ?: error("Tidak dapat membuka berkas tujuan PDF")
+        } finally {
+            pdf.close()
+        }
+    }
+
+    fun shareStudentPinPdf(
+        context: Context,
+        appName: String,
+        schoolName: String,
+        gudepNumber: String,
+        accounts: List<StaffAccount>,
+        members: List<ScoutMember>
+    ): Result<Unit> = runCatching {
+        val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
+        val safeName = appName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "Baristama" }
+        val targetFile = File(sharedDir, "Akun_PIN_Siswa_${safeName}.pdf")
+        val pdf = createStudentPinPdfDocument(
+            appName = appName,
+            schoolName = schoolName,
+            gudepNumber = gudepNumber,
+            accounts = accounts,
+            members = members
+        )
+        try {
+            FileOutputStream(targetFile).use { fos -> pdf.writeTo(fos) }
+        } finally {
+            pdf.close()
+        }
+
+        val shareUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            targetFile
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, shareUri)
+            putExtra(Intent.EXTRA_SUBJECT, "Daftar Akun Login (Username & PIN) - $appName")
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "Berikut daftar Username & PIN login siswa aplikasi $appName ($schoolName • Gudep $gudepNumber)."
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Bagikan Daftar PIN Siswa (PDF)").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
+    private fun createStudentPinPdfDocument(
+        appName: String,
+        schoolName: String,
+        gudepNumber: String,
+        accounts: List<StaffAccount>,
+        members: List<ScoutMember>
+    ): PdfDocument {
+        val pdf = PdfDocument()
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 32f
+        val rowHeight = 24f
+        val maxRowsPerPage = 23
+
+        val memberById = members.associateBy { it.id }
+        val sortedAccounts = accounts.sortedWith(
+            compareBy<StaffAccount>(
+                { if (it.appRole == AppRole.ANGGOTA) 0 else 1 },
+                { it.fullName.lowercase() }
+            )
+        )
+
+        val bannerPaint = Paint().apply { color = Color.rgb(183, 28, 28) }
+        val headerBannerTitlePaint = Paint().apply {
+            color = Color.WHITE
+            textSize = 17f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val headerBannerSubPaint = Paint().apply {
+            color = Color.rgb(255, 240, 220)
+            textSize = 10.5f
+        }
+        val metaPaint = Paint().apply {
+            color = Color.rgb(87, 83, 78)
+            textSize = 10f
+        }
+        val tableHeaderBgPaint = Paint().apply { color = Color.rgb(183, 28, 28) }
+        val tableHeaderTextPaint = Paint().apply {
+            color = Color.WHITE
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val cellPaint = Paint().apply {
+            color = Color.rgb(28, 25, 23)
+            textSize = 9.5f
+        }
+        val monoBoldPaint = Paint().apply {
+            color = Color.rgb(153, 27, 27)
+            textSize = 10f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val usernamePaint = Paint().apply {
+            color = Color.rgb(30, 58, 138)
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        val zebraPaint = Paint().apply { color = Color.rgb(251, 246, 238) }
+        val dividerPaint = Paint().apply {
+            color = Color.rgb(214, 204, 190)
+            strokeWidth = 1f
+        }
+        val notePaint = Paint().apply {
+            color = Color.rgb(68, 64, 60)
+            textSize = 9f
+        }
+
+        // Total usable width = 595 - 64 = 531f
+        val colNoX = margin
+        val colNameX = colNoX + 26f
+        val colUserX = colNameX + 148f
+        val colPinX = colUserX + 114f
+        val colGroupX = colPinX + 64f
+        val colStatusX = colGroupX + 118f
+
+        val chunks = if (sortedAccounts.isEmpty()) listOf(emptyList()) else sortedAccounts.chunked(maxRowsPerPage)
+        val printDate = DateUtils.todayDdMmYyyy()
+
+        chunks.forEachIndexed { pageIndex, pageItems ->
+            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIndex + 1).create()
+            val page = pdf.startPage(pageInfo)
+            val canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+
+            canvas.drawRect(0f, 0f, pageWidth.toFloat(), 84f, bannerPaint)
+            canvas.drawText(
+                "DAFTAR USERNAME & PIN LOGIN SISWA • ${appName.uppercase()}",
+                margin,
+                34f,
+                headerBannerTitlePaint
+            )
+            canvas.drawText(
+                "$schoolName • Gudep $gudepNumber • Dicetak: $printDate",
+                margin,
+                56f,
+                headerBannerSubPaint
+            )
+            canvas.drawText(
+                "Total Akun: ${sortedAccounts.size} • Halaman ${pageIndex + 1} dari ${chunks.size}",
+                margin,
+                73f,
+                headerBannerSubPaint
+            )
+
+            canvas.drawText(
+                "Cara Masuk: Buka aplikasi $appName -> Masuk Anggota -> Isi Username (tanpa @) & PIN -> Ketuk Masuk.",
+                margin,
+                104f,
+                metaPaint
+            )
+
+            var y = 118f
+            canvas.drawRect(margin, y, pageWidth - margin, y + 24f, tableHeaderBgPaint)
+            canvas.drawText("No", colNoX + 4f, y + 16f, tableHeaderTextPaint)
+            canvas.drawText("Nama Lengkap", colNameX + 4f, y + 16f, tableHeaderTextPaint)
+            canvas.drawText("Username", colUserX + 4f, y + 16f, tableHeaderTextPaint)
+            canvas.drawText("PIN", colPinX + 4f, y + 16f, tableHeaderTextPaint)
+            canvas.drawText("Regu / Kelas", colGroupX + 4f, y + 16f, tableHeaderTextPaint)
+            canvas.drawText("Status", colStatusX + 4f, y + 16f, tableHeaderTextPaint)
+            y += 24f
+
+            if (pageItems.isEmpty()) {
+                canvas.drawText(
+                    "Belum ada data akun Username & PIN siswa.",
+                    margin + 8f,
+                    y + 22f,
+                    metaPaint
+                )
+            } else {
+                val baseIndex = pageIndex * maxRowsPerPage
+                pageItems.forEachIndexed { idx, acc ->
+                    if (idx % 2 == 1) {
+                        canvas.drawRect(margin, y, pageWidth - margin, y + rowHeight, zebraPaint)
+                    }
+                    val linkedMember = memberById[acc.linkedMemberId]
+                    val groupLabel = when {
+                        linkedMember != null -> "${linkedMember.regu} (${linkedMember.className})"
+                        acc.appRole == AppRole.PEMBINA -> "Pembina Gudep"
+                        acc.appRole == AppRole.ADMIN -> "Admin Gudep"
+                        else -> "Anggota"
+                    }
+                    val statusLabel = if (acc.active) "Aktif" else "Nonaktif"
+                    val cleanUsername = acc.username.trim().removePrefix("@")
+
+                    canvas.drawText("${baseIndex + idx + 1}", colNoX + 4f, y + 16f, cellPaint)
+                    canvas.drawText(acc.fullName.take(24), colNameX + 4f, y + 16f, cellPaint)
+                    canvas.drawText(cleanUsername.take(16), colUserX + 4f, y + 16f, usernamePaint)
+                    canvas.drawText(acc.pinCode.take(10), colPinX + 4f, y + 16f, monoBoldPaint)
+                    canvas.drawText(groupLabel.take(20), colGroupX + 4f, y + 16f, cellPaint)
+                    canvas.drawText(statusLabel, colStatusX + 4f, y + 16f, cellPaint)
+
+                    canvas.drawLine(margin, y + rowHeight, pageWidth - margin, y + rowHeight, dividerPaint)
+                    y += rowHeight
+                }
+            }
+
+            canvas.drawText(
+                "Simpan rahasia PIN masing-masing • $appName ($schoolName)",
+                margin,
+                pageHeight - 24f,
+                notePaint
+            )
+            pdf.finishPage(page)
+        }
+        return pdf
     }
 
     fun writeAttendanceQrPosterPdf(

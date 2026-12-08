@@ -4,6 +4,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -96,6 +101,7 @@ import com.example.ui.components.BaristamaEmblem
 import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.RoleBadgePill
@@ -238,6 +244,24 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
         }
     }
 
+    val exportPinPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri: Uri? ->
+        uri?.let {
+            ExportUtils.writeStudentPinPdfReport(
+                context = context,
+                uri = it,
+                appName = appConfig.appName,
+                schoolName = appConfig.schoolName,
+                gudepNumber = appConfig.gudepNumber,
+                accounts = staffAccounts,
+                members = allMembers
+            )
+                .onSuccess { viewModel.showMessage("PDF Username & PIN siswa berhasil disimpan!") }
+                .onFailure { e -> viewModel.showMessage("Gagal ekspor PDF PIN: ${e.localizedMessage}") }
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
@@ -292,7 +316,14 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            when (selectedTab) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+                },
+                label = "members_subtab_fade"
+            ) { tabIndex ->
+            when (tabIndex) {
                 0 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -300,69 +331,79 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                label = { Text("Cari nama atau NIA anggota...") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            FadeInBlock {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    label = { Text("Cari nama atau NIA anggota...") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
 
                         item {
-                            val reguFilterList = listOf("Semua") + reguOptions
-                            BaristamaScrollableTabs(
-                                tabs = reguFilterList.map { PillTabItem(it) },
-                                selectedIndex = reguFilterList.indexOf(reguFilter).coerceAtLeast(0),
-                                onSelect = { reguFilter = reguFilterList[it] }
-                            )
+                            FadeInBlock(delayMillis = 25) {
+                                val reguFilterList = listOf("Semua") + reguOptions
+                                BaristamaScrollableTabs(
+                                    tabs = reguFilterList.map { PillTabItem(it) },
+                                    selectedIndex = reguFilterList.indexOf(reguFilter).coerceAtLeast(0),
+                                    onSelect = { reguFilter = reguFilterList[it] }
+                                )
+                            }
                         }
 
                         item {
-                            val classList = listOf("Semua", "Kelas 4", "Kelas 5", "Kelas 6")
-                            BaristamaScrollableTabs(
-                                tabs = classList.map { PillTabItem(if (it == "Semua") "Semua Kelas" else it) },
-                                selectedIndex = classList.indexOf(classFilter).coerceAtLeast(0),
-                                onSelect = { classFilter = classList[it] }
-                            )
+                            FadeInBlock(delayMillis = 45) {
+                                val classList = listOf("Semua", "Kelas 4", "Kelas 5", "Kelas 6")
+                                BaristamaScrollableTabs(
+                                    tabs = classList.map { PillTabItem(if (it == "Semua") "Semua Kelas" else it) },
+                                    selectedIndex = classList.indexOf(classFilter).coerceAtLeast(0),
+                                    onSelect = { classFilter = classList[it] }
+                                )
+                            }
                         }
 
                         item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (canEdit) {
-                                    FilledTonalButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }) {
-                                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Impor Excel/CSV")
+                            FadeInBlock(delayMillis = 60) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (canEdit) {
+                                        FilledTonalButton(onClick = { importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "*/*")) }) {
+                                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Impor Excel/CSV")
+                                        }
                                     }
-                                }
-                                OutlinedButton(onClick = { exportCsvLauncher.launch("${appConfig.appName}_Anggota.csv") }) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Ekspor Excel")
-                                }
-                                OutlinedButton(onClick = { exportPdfLauncher.launch("${appConfig.appName}_Anggota.pdf") }) {
-                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Ekspor PDF")
+                                    OutlinedButton(onClick = { exportCsvLauncher.launch("${appConfig.appName}_Anggota.csv") }) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Ekspor Excel")
+                                    }
+                                    OutlinedButton(onClick = { exportPdfLauncher.launch("${appConfig.appName}_Anggota.pdf") }) {
+                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Ekspor PDF")
+                                    }
                                 }
                             }
                         }
 
                         if (filteredMembers.isEmpty()) {
                             item {
-                                EmptyStatePanel(
-                                    icon = Icons.Rounded.Badge,
-                                    title = "Belum ada data anggota",
-                                    subtitle = "Tambahkan anggota pramuka baru lewat tombol + di kanan bawah atau impor CSV."
-                                )
+                                FadeInBlock {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.Badge,
+                                        title = "Belum ada data anggota",
+                                        subtitle = "Tambahkan anggota pramuka baru lewat tombol + di kanan bawah atau impor CSV."
+                                    )
+                                }
                             }
                         } else {
                             items(filteredMembers, key = { it.id }) { member ->
@@ -373,37 +414,39 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                             acc.username.trim().removePrefix("@").equals(member.nia.trim(), ignoreCase = true)
                                         )
                                 }?.copy(linkedMemberId = member.id)
-                                MemberCardRow(
-                                    member = member,
-                                    linkedAccount = linkedAccount,
-                                    canEdit = canEdit,
-                                    isAdmin = isAdmin,
-                                    reguPutraName = appConfig.reguPutraName,
-                                    onOpenCard = { cardMember = member },
-                                    onManagePin = {
-                                        val suggestedUser = buildUniqueSuggestedUsername(member, staffAccounts)
-                                        accountDialogSeed = linkedAccount ?: StaffAccount(
-                                            username = suggestedUser,
-                                            pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
-                                            fullName = member.fullName,
-                                            role = AppRole.ANGGOTA.name,
-                                            linkedMemberId = member.id,
-                                            active = true
-                                        )
-                                        showAccountDialog = true
-                                    },
-                                    onEdit = {
-                                        editingMember = member
-                                        formDefaultAlumni = false
-                                        showFormDialog = true
-                                    },
-                                    onGraduateToAlumni = {
-                                        viewModel.saveMember(
-                                            member.copy(className = "Alumni", status = "Alumni")
-                                        )
-                                    },
-                                    onDelete = { pendingDeleteMember = member }
-                                )
+                                FadeInBlock {
+                                    MemberCardRow(
+                                        member = member,
+                                        linkedAccount = linkedAccount,
+                                        canEdit = canEdit,
+                                        isAdmin = isAdmin,
+                                        reguPutraName = appConfig.reguPutraName,
+                                        onOpenCard = { cardMember = member },
+                                        onManagePin = {
+                                            val suggestedUser = buildUniqueSuggestedUsername(member, staffAccounts)
+                                            accountDialogSeed = linkedAccount ?: StaffAccount(
+                                                username = suggestedUser,
+                                                pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
+                                                fullName = member.fullName,
+                                                role = AppRole.ANGGOTA.name,
+                                                linkedMemberId = member.id,
+                                                active = true
+                                            )
+                                            showAccountDialog = true
+                                        },
+                                        onEdit = {
+                                            editingMember = member
+                                            formDefaultAlumni = false
+                                            showFormDialog = true
+                                        },
+                                        onGraduateToAlumni = {
+                                            viewModel.saveMember(
+                                                member.copy(className = "Alumni", status = "Alumni")
+                                            )
+                                        },
+                                        onDelete = { pendingDeleteMember = member }
+                                    )
+                                }
                             }
                         }
                         item { Spacer(Modifier.height(72.dp)) }
@@ -418,29 +461,35 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item {
-                            SectionHeader(
-                                title = "Daftar Anggota Telah Lulus (Alumni)",
-                                subtitle = "Arsip siswa kelas 4–6 yang telah lulus dari ${appConfig.schoolName}"
-                            )
+                            FadeInBlock {
+                                SectionHeader(
+                                    title = "Daftar Anggota Telah Lulus (Alumni)",
+                                    subtitle = "Arsip siswa kelas 4–6 yang telah lulus dari ${appConfig.schoolName}"
+                                )
+                            }
                         }
                         item {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                label = { Text("Cari nama atau NIA alumni...") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            FadeInBlock(delayMillis = 30) {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    label = { Text("Cari nama atau NIA alumni...") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                         if (filteredAlumni.isEmpty()) {
                             item {
-                                EmptyStatePanel(
-                                    icon = Icons.Rounded.School,
-                                    title = "Belum ada data alumni",
-                                    subtitle = "Pilih 'Alumni' pada kolom Kelas/Status atau ketuk tombol Luluskan pada kartu anggota."
-                                )
+                                FadeInBlock {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.School,
+                                        title = "Belum ada data alumni",
+                                        subtitle = "Pilih 'Alumni' pada kolom Kelas/Status atau ketuk tombol Luluskan pada kartu anggota."
+                                    )
+                                }
                             }
                         } else {
                             items(filteredAlumni, key = { it.id }) { member ->
@@ -451,33 +500,35 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                             acc.username.trim().removePrefix("@").equals(member.nia.trim(), ignoreCase = true)
                                         )
                                 }?.copy(linkedMemberId = member.id)
-                                MemberCardRow(
-                                    member = member,
-                                    linkedAccount = linkedAccount,
-                                    canEdit = canEdit,
-                                    isAdmin = isAdmin,
-                                    reguPutraName = appConfig.reguPutraName,
-                                    onOpenCard = { cardMember = member },
-                                    onManagePin = {
-                                        val suggestedUser = buildUniqueSuggestedUsername(member, staffAccounts)
-                                        accountDialogSeed = linkedAccount ?: StaffAccount(
-                                            username = suggestedUser,
-                                            pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
-                                            fullName = member.fullName,
-                                            role = AppRole.ANGGOTA.name,
-                                            linkedMemberId = member.id,
-                                            active = true
-                                        )
-                                        showAccountDialog = true
-                                    },
-                                    onEdit = {
-                                        editingMember = member
-                                        formDefaultAlumni = true
-                                        showFormDialog = true
-                                    },
-                                    onGraduateToAlumni = null,
-                                    onDelete = { pendingDeleteMember = member }
-                                )
+                                FadeInBlock {
+                                    MemberCardRow(
+                                        member = member,
+                                        linkedAccount = linkedAccount,
+                                        canEdit = canEdit,
+                                        isAdmin = isAdmin,
+                                        reguPutraName = appConfig.reguPutraName,
+                                        onOpenCard = { cardMember = member },
+                                        onManagePin = {
+                                            val suggestedUser = buildUniqueSuggestedUsername(member, staffAccounts)
+                                            accountDialogSeed = linkedAccount ?: StaffAccount(
+                                                username = suggestedUser,
+                                                pinCode = member.nia.filter { it.isDigit() }.takeLast(4).padStart(4, '1'),
+                                                fullName = member.fullName,
+                                                role = AppRole.ANGGOTA.name,
+                                                linkedMemberId = member.id,
+                                                active = true
+                                            )
+                                            showAccountDialog = true
+                                        },
+                                        onEdit = {
+                                            editingMember = member
+                                            formDefaultAlumni = true
+                                            showFormDialog = true
+                                        },
+                                        onGraduateToAlumni = null,
+                                        onDelete = { pendingDeleteMember = member }
+                                    )
+                                }
                             }
                         }
                         item { Spacer(Modifier.height(72.dp)) }
@@ -499,49 +550,144 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         }
                         if (isAdmin) {
                             item {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = {
-                                                accountDialogSeed = StaffAccount(role = AppRole.ANGGOTA.name)
-                                                showAccountDialog = true
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Buat Akun PIN")
-                                        }
-                                        OutlinedButton(
-                                            onClick = { shareAccountsLauncher.launch("Akun_Anggota_${appConfig.appName}.json") },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Ekspor (.json)")
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.syncMemberLoginsNow() },
-                                        modifier = Modifier.fillMaxWidth()
+                                FadeInBlock {
+                                    Card(
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                     ) {
-                                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Sinkronkan Semua Akun Login ke Server")
-                                    }
-                                    if (staffAccounts.isNotEmpty()) {
-                                        OutlinedButton(
-                                            onClick = { showClearAllPinsConfirm = true },
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("clear_all_pin_members_button")
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Bersihkan Semua Akun PIN (${staffAccounts.size})")
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        accountDialogSeed = StaffAccount(role = AppRole.ANGGOTA.name)
+                                                        showAccountDialog = true
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("members_create_pin_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Buat Akun PIN")
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { shareAccountsLauncher.launch("Akun_Anggota_${appConfig.appName}.json") },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("members_export_json_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Ekspor (.json)")
+                                                }
+                                            }
+                                            Surface(
+                                                color = ScoutGoldContainer.copy(alpha = 0.45f),
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.dp, ScoutGold.copy(alpha = 0.45f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.PictureAsPdf,
+                                                            contentDescription = null,
+                                                            tint = primaryColor,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = "Ekspor & Bagikan Username & PIN (PDF)",
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Text(
+                                                                text = "Cetak atau kirim daftar Username & PIN siswa dalam format PDF agar mudah dibagikan.",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        FilledTonalButton(
+                                                            onClick = {
+                                                                exportPinPdfLauncher.launch("Daftar_PIN_Siswa_${appConfig.appName}.pdf")
+                                                            },
+                                                            enabled = staffAccounts.isNotEmpty(),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("export_pin_pdf_button")
+                                                        ) {
+                                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Simpan PDF")
+                                                        }
+                                                        Button(
+                                                            onClick = {
+                                                                ExportUtils.shareStudentPinPdf(
+                                                                    context = context,
+                                                                    appName = appConfig.appName,
+                                                                    schoolName = appConfig.schoolName,
+                                                                    gudepNumber = appConfig.gudepNumber,
+                                                                    accounts = staffAccounts,
+                                                                    members = allMembers
+                                                                ).onFailure { e ->
+                                                                    viewModel.showMessage("Gagal membagikan PDF: ${e.localizedMessage}")
+                                                                }
+                                                            },
+                                                            enabled = staffAccounts.isNotEmpty(),
+                                                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("share_pin_pdf_button")
+                                                        ) {
+                                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text("Bagikan PDF")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = { viewModel.syncMemberLoginsNow() },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Sinkronkan Semua Akun Login ke Server")
+                                            }
+                                            if (staffAccounts.isNotEmpty()) {
+                                                OutlinedButton(
+                                                    onClick = { showClearAllPinsConfirm = true },
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("clear_all_pin_members_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Bersihkan Semua Akun PIN (${staffAccounts.size})")
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -549,15 +695,18 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         }
                         if (staffAccounts.isEmpty()) {
                             item {
-                                EmptyStatePanel(
-                                    icon = Icons.Rounded.Key,
-                                    title = "Belum ada akun Username & PIN",
-                                    subtitle = "Admin dapat membuat akun siswa di tab Anggota (ikon kunci) atau lewat tombol Buat Akun PIN."
-                                )
+                                FadeInBlock {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.Key,
+                                        title = "Belum ada akun Username & PIN",
+                                        subtitle = "Admin dapat membuat akun siswa di tab Anggota (ikon kunci) atau lewat tombol Buat Akun PIN."
+                                    )
+                                }
                             }
                         } else {
                             items(staffAccounts, key = { it.id }) { acc ->
                                 val linked = allMembers.firstOrNull { it.id == acc.linkedMemberId }
+                                FadeInBlock {
                                 Card(
                                     shape = RoundedCornerShape(16.dp),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -690,6 +839,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                         item { Spacer(Modifier.height(72.dp)) }
@@ -704,22 +854,27 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item {
-                            SectionHeader(
-                                title = "Kartu Anggota Digital & QR Code",
-                                subtitle = "Tampilan kartu lengkap dengan foto siswa dan QR absensi"
-                            )
+                            FadeInBlock {
+                                SectionHeader(
+                                    title = "Kartu Anggota Digital & QR Code",
+                                    subtitle = "Tampilan kartu lengkap dengan foto siswa dan QR absensi"
+                                )
+                            }
                         }
                         if (filteredMembers.isEmpty()) {
                             item {
-                                EmptyStatePanel(
-                                    icon = Icons.Rounded.QrCode2,
-                                    title = "Belum ada kartu anggota",
-                                    subtitle = "Tambahkan anggota di tab Anggota agar kartu QR otomatis tersedia."
-                                )
+                                FadeInBlock {
+                                    EmptyStatePanel(
+                                        icon = Icons.Rounded.QrCode2,
+                                        title = "Belum ada kartu anggota",
+                                        subtitle = "Tambahkan anggota di tab Anggota agar kartu QR otomatis tersedia."
+                                    )
+                                }
                             }
                         } else {
                             items(filteredMembers, key = { it.id }) { member ->
                                 val isPutra = member.regu.equals(appConfig.reguPutraName, ignoreCase = true) || member.gender == "Putra"
+                                FadeInBlock {
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -864,11 +1019,13 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                         item { Spacer(Modifier.height(72.dp)) }
                     }
                 }
+            }
             }
         }
     }

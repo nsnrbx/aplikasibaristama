@@ -61,6 +61,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.AppRole
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.RoleBadgePill
 import com.example.ui.components.SectionHeader
@@ -131,16 +132,19 @@ fun StudentProfileScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            SectionHeader(
-                title = "Profil Saya",
-                subtitle = "Perbarui foto profil & biodata diri secara mandiri di cloud Baristama"
-            )
+            FadeInBlock {
+                SectionHeader(
+                    title = "Profil Saya",
+                    subtitle = "Perbarui foto profil & biodata diri secara mandiri di cloud Baristama"
+                )
+            }
         }
 
         if (myMember == null) {
             item {
-                val isPreview = !viewModel.isMemberPinSession && activeRole == AppRole.ANGGOTA
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FadeInBlock(delayMillis = 40) {
+                    val isPreview = !viewModel.isMemberPinSession && activeRole == AppRole.ANGGOTA
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     EmptyStatePanel(
                         icon = Icons.Rounded.Person,
                         title = portalName,
@@ -163,13 +167,15 @@ fun StudentProfileScreen(
                         }
                     }
                 }
+                }
             }
         } else {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
+                FadeInBlock(delayMillis = 40) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -273,14 +279,16 @@ fun StudentProfileScreen(
                         }
                     }
                 }
+                }
             }
 
             if (appConfig.studentAllowQrCard) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
+                    FadeInBlock(delayMillis = 70) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -322,14 +330,16 @@ fun StudentProfileScreen(
                             }
                         }
                     }
+                    }
                 }
             }
 
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
+                FadeInBlock {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -411,19 +421,22 @@ fun StudentProfileScreen(
                         }
                     }
                 }
+                }
             }
         }
 
         item {
-            OutlinedButton(
-                onClick = onSignOut,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("student_profile_logout_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Keluar / Ganti Akun")
+            FadeInBlock {
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("student_profile_logout_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Keluar / Ganti Akun")
+                }
             }
         }
     }

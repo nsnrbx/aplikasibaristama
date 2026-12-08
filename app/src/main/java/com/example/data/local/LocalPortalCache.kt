@@ -730,6 +730,13 @@ private fun BaristamaAppConfig.toJsonObject(): JSONObject = JSONObject().apply {
     put("agendaCategories", JSONArray(resolvedAgendaCategories))
     put("inventoryCategories", JSONArray(resolvedInventoryCategories))
     put("quizQuestionCounts", JSONArray(resolvedQuizQuestionCounts))
+    put("appUpdateUrl", appUpdateUrl)
+    put("latestAppVersionCode", latestAppVersionCode)
+    put("latestAppVersionName", latestAppVersionName)
+    put("appApkFileName", appApkFileName)
+    put("appApkFileSizeBytes", appApkFileSizeBytes)
+    put("appApkChunkCount", appApkChunkCount)
+    put("appApkUpdateId", appApkUpdateId)
 }
 
 private fun JSONArray?.toStringList(): List<String> {
@@ -774,6 +781,13 @@ private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
         quizCategories = optJSONArray("quizCategories").toStringList(),
         agendaCategories = optJSONArray("agendaCategories").toStringList(),
         inventoryCategories = optJSONArray("inventoryCategories").toStringList(),
-        quizQuestionCounts = optJSONArray("quizQuestionCounts").toLongList()
+        quizQuestionCounts = optJSONArray("quizQuestionCounts").toLongList(),
+        appUpdateUrl = optString("appUpdateUrl", ""),
+        latestAppVersionCode = optLong("latestAppVersionCode", 1L).coerceAtLeast(1L),
+        latestAppVersionName = optString("latestAppVersionName", ""),
+        appApkFileName = optString("appApkFileName", ""),
+        appApkFileSizeBytes = optLong("appApkFileSizeBytes", 0L).coerceAtLeast(0L),
+        appApkChunkCount = optLong("appApkChunkCount", 0L).coerceAtLeast(0L),
+        appApkUpdateId = optString("appApkUpdateId", "")
     )
 }

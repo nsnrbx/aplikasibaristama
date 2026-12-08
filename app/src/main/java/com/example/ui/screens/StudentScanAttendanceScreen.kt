@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AttendanceStatus
 import com.example.ui.components.AttendanceStatusPill
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
@@ -137,17 +138,20 @@ fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            SectionHeader(
-                title = "Scan Presensi Kehadiran",
-                subtitle = "Arahkan kamera ke poster QR yang dicetak Pembina untuk mengisi presensi otomatis"
-            )
+            FadeInBlock {
+                SectionHeader(
+                    title = "Scan Presensi Kehadiran",
+                    subtitle = "Arahkan kamera ke poster QR yang dicetak Pembina untuk mengisi presensi otomatis"
+                )
+            }
         }
 
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
+            FadeInBlock(delayMillis = 30) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -185,44 +189,48 @@ fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
                     }
                 }
             }
+            }
         }
 
         lastCheckInResult?.let { (ok, msg) ->
             item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (ok) StatusHadirContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.errorContainer
-                    ),
-                    border = BorderStroke(1.dp, if (ok) StatusHadir else MaterialTheme.colorScheme.error)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                FadeInBlock {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (ok) StatusHadirContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.errorContainer
+                        ),
+                        border = BorderStroke(1.dp, if (ok) StatusHadir else MaterialTheme.colorScheme.error)
                     ) {
-                        Icon(
-                            imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = if (ok) StatusHadir else MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = if (ok) StatusHadir else MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
         }
 
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
+            FadeInBlock(delayMillis = 60) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -318,22 +326,27 @@ fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
                     }
                 }
             }
+            }
         }
 
         item {
-            SectionHeader(
-                title = "Riwayat & Status Presensimu",
-                subtitle = "Daftar sesi latihan dan status kehadiran Anda"
-            )
+            FadeInBlock {
+                SectionHeader(
+                    title = "Riwayat & Status Presensimu",
+                    subtitle = "Daftar sesi latihan dan status kehadiran Anda"
+                )
+            }
         }
 
         if (sessions.isEmpty()) {
             item {
-                EmptyStatePanel(
-                    icon = Icons.Rounded.History,
-                    title = "Belum ada sesi presensi",
-                    subtitle = "Sesi latihan dari Admin akan tampil otomatis di sini."
-                )
+                FadeInBlock {
+                    EmptyStatePanel(
+                        icon = Icons.Rounded.History,
+                        title = "Belum ada sesi presensi",
+                        subtitle = "Sesi latihan dari Admin akan tampil otomatis di sini."
+                    )
+                }
             }
         } else {
             items(sessions, key = { it.id }) { session ->
@@ -341,33 +354,35 @@ fun StudentScanAttendanceScreen(viewModel: BaristamaViewModel) {
                     it.sessionId == session.id && it.memberId == resolvedMemberId
                 }
                 val status = myRecord?.attendanceStatus ?: AttendanceStatus.ALPA
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                FadeInBlock {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(session.topic, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "${DateUtils.formatDdMmYyyy(session.date)} • Pembina: ${session.createdBy}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (!myRecord?.note.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(session.topic, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = myRecord?.note.orEmpty(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = primaryColor
+                                    text = "${DateUtils.formatDdMmYyyy(session.date)} • Pembina: ${session.createdBy}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (!myRecord?.note.isNullOrBlank()) {
+                                    Text(
+                                        text = myRecord?.note.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = primaryColor
+                                    )
+                                }
                             }
+                            AttendanceStatusPill(status)
                         }
-                        AttendanceStatusPill(status)
                     }
                 }
             }

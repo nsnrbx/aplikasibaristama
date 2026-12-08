@@ -3,6 +3,11 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +60,7 @@ import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.ChartSeriesItem
 import com.example.ui.components.DonutBreakdownChart
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.HorizontalBarChart
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
@@ -216,118 +222,139 @@ fun AnalyticsScreen(viewModel: BaristamaViewModel) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
         )
 
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+            },
+            label = "analytics_tab_fade"
+        ) { currentTab ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                BaristamaScrollableTabs(
-                    tabs = TIME_SCOPES.map { PillTabItem(it) },
-                    selectedIndex = TIME_SCOPES.indexOf(timeScope).coerceAtLeast(0),
-                    onSelect = { timeScope = TIME_SCOPES[it] }
-                )
+                FadeInBlock {
+                    BaristamaScrollableTabs(
+                        tabs = TIME_SCOPES.map { PillTabItem(it) },
+                        selectedIndex = TIME_SCOPES.indexOf(timeScope).coerceAtLeast(0),
+                        onSelect = { timeScope = TIME_SCOPES[it] }
+                    )
+                }
             }
 
             item {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    reguChoices.forEach { r ->
-                        FilterChip(selected = reguFilter == r, onClick = { reguFilter = r }, label = { Text(r) })
-                    }
-                    listOf("Kelas 4", "Kelas 5", "Kelas 6").forEach { c ->
-                        FilterChip(
-                            selected = classFilter == c,
-                            onClick = { classFilter = if (classFilter == c) "Semua" else c },
-                            label = { Text(c) }
-                        )
+                FadeInBlock(delayMillis = 25) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        reguChoices.forEach { r ->
+                            FilterChip(selected = reguFilter == r, onClick = { reguFilter = r }, label = { Text(r) })
+                        }
+                        listOf("Kelas 4", "Kelas 5", "Kelas 6").forEach { c ->
+                            FilterChip(
+                                selected = classFilter == c,
+                                onClick = { classFilter = if (classFilter == c) "Semua" else c },
+                                label = { Text(c) }
+                            )
+                        }
                     }
                 }
             }
 
-            if (selectedTab == 0) {
+            if (currentTab == 0) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatMetricCard(
-                            title = "Rata-rata Kehadiran",
-                            value = "${overallPct.toInt()}%",
-                            subtitle = "${scopedSessions.size} Pertemuan • (Hadir/Total)×100%",
-                            icon = Icons.Rounded.TrendingUp,
-                            accentColor = StatusHadir,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatMetricCard(
-                            title = "Total Hadir",
-                            value = "$totalHadir",
-                            subtitle = "Izin $totalIzin • Sakit $totalSakit • Alpa $totalAlpa",
-                            icon = Icons.Rounded.EmojiEvents,
-                            accentColor = primaryColor,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { exportPdfLauncher.launch("Analitik_${appConfig.appName}.pdf") }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Unduh PDF")
-                        }
-                        OutlinedButton(onClick = { exportCsvLauncher.launch("Analitik_${appConfig.appName}.csv") }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Unduh Excel")
-                        }
-                    }
-                }
-
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionHeader("Distribusi Status & Perbandingan Regu")
-                            DonutBreakdownChart(
-                                items = listOf(
-                                    ChartSeriesItem("Hadir", totalHadir.toFloat(), StatusHadir),
-                                    ChartSeriesItem("Izin", totalIzin.toFloat(), StatusIzin),
-                                    ChartSeriesItem("Sakit", totalSakit.toFloat(), StatusSakit),
-                                    ChartSeriesItem("Alpa", totalAlpa.toFloat(), StatusAlpa)
-                                ),
-                                centerLabel = "Total Catatan",
-                                centerValue = "${totalHadir + totalIzin + totalSakit + totalAlpa}"
+                    FadeInBlock(delayMillis = 45) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatMetricCard(
+                                title = "Rata-rata Kehadiran",
+                                value = "${overallPct.toInt()}%",
+                                subtitle = "${scopedSessions.size} Pertemuan • (Hadir/Total)×100%",
+                                icon = Icons.Rounded.TrendingUp,
+                                accentColor = StatusHadir,
+                                modifier = Modifier.weight(1f)
                             )
-                            HorizontalBarChart(
-                                items = listOf(
-                                    ChartSeriesItem("Regu ${appConfig.reguPutraName}", putraPct, primaryColor),
-                                    ChartSeriesItem("Regu ${appConfig.reguPutriName}", putriPct, ScoutGold)
+                            StatMetricCard(
+                                title = "Total Hadir",
+                                value = "$totalHadir",
+                                subtitle = "Izin $totalIzin • Sakit $totalSakit • Alpa $totalAlpa",
+                                icon = Icons.Rounded.EmojiEvents,
+                                accentColor = primaryColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    FadeInBlock(delayMillis = 65) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { exportPdfLauncher.launch("Analitik_${appConfig.appName}.pdf") }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Unduh PDF")
+                            }
+                            OutlinedButton(onClick = { exportCsvLauncher.launch("Analitik_${appConfig.appName}.csv") }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Unduh Excel")
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    FadeInBlock(delayMillis = 85) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader("Distribusi Status & Perbandingan Regu")
+                                DonutBreakdownChart(
+                                    items = listOf(
+                                        ChartSeriesItem("Hadir", totalHadir.toFloat(), StatusHadir),
+                                        ChartSeriesItem("Izin", totalIzin.toFloat(), StatusIzin),
+                                        ChartSeriesItem("Sakit", totalSakit.toFloat(), StatusSakit),
+                                        ChartSeriesItem("Alpa", totalAlpa.toFloat(), StatusAlpa)
+                                    ),
+                                    centerLabel = "Total Catatan",
+                                    centerValue = "${totalHadir + totalIzin + totalSakit + totalAlpa}"
                                 )
-                            )
-                            if (monthlyTrend.isNotEmpty()) {
-                                AttendanceTrendLineChart(points = monthlyTrend)
+                                HorizontalBarChart(
+                                    items = listOf(
+                                        ChartSeriesItem("Regu ${appConfig.reguPutraName}", putraPct, primaryColor),
+                                        ChartSeriesItem("Regu ${appConfig.reguPutriName}", putriPct, ScoutGold)
+                                    )
+                                )
+                                if (monthlyTrend.isNotEmpty()) {
+                                    AttendanceTrendLineChart(points = monthlyTrend)
+                                }
                             }
                         }
                     }
                 }
             } else {
                 item {
-                    SectionHeader(
-                        title = "Peringkat Kehadiran Anggota",
-                        subtitle = "90–100% Sangat Baik • 80–89% Baik • 70–79% Cukup • <70% Perlu Perhatian"
-                    )
+                    FadeInBlock(delayMillis = 45) {
+                        SectionHeader(
+                            title = "Peringkat Kehadiran Anggota",
+                            subtitle = "90–100% Sangat Baik • 80–89% Baik • 70–79% Cukup • <70% Perlu Perhatian"
+                        )
+                    }
                 }
 
                 if (stats.isEmpty()) {
                     item {
-                        EmptyStatePanel(
-                            icon = Icons.Rounded.Leaderboard,
-                            title = "Belum ada data kehadiran",
-                            subtitle = "Catat absensi latihan terlebih dahulu untuk melihat peringkat kehadiran anggota."
-                        )
+                        FadeInBlock(delayMillis = 65) {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.Leaderboard,
+                                title = "Belum ada data kehadiran",
+                                subtitle = "Catat absensi latihan terlebih dahulu untuk melihat peringkat kehadiran anggota."
+                            )
+                        }
                     }
                 } else {
                     itemsIndexed(stats, key = { _, s -> s.member.id }) { index, stat ->
@@ -337,46 +364,48 @@ fun AnalyticsScreen(viewModel: BaristamaViewModel) {
                             stat.percentage >= 70.0 -> StatusSakit
                             else -> StatusAlpa
                         }
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        FadeInBlock {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
-                                Surface(
-                                    color = primaryColor.copy(alpha = 0.12f),
-                                    shape = RoundedCornerShape(10.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text(
-                                        text = "#${index + 1}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = primaryColor,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(stat.member.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = "${stat.member.regu} • Hadir ${stat.hadir}/${stat.totalMeetings} • I:${stat.izin} S:${stat.sakit} A:${stat.alpa}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("${stat.percentage.toInt()}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = catColor)
-                                    Surface(color = catColor.copy(alpha = 0.14f), shape = RoundedCornerShape(6.dp)) {
+                                    Surface(
+                                        color = primaryColor.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
                                         Text(
-                                            text = stat.categoryLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = catColor,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            text = "#${index + 1}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryColor,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(stat.member.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = "${stat.member.regu} • Hadir ${stat.hadir}/${stat.totalMeetings} • I:${stat.izin} S:${stat.sakit} A:${stat.alpa}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("${stat.percentage.toInt()}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = catColor)
+                                        Surface(color = catColor.copy(alpha = 0.14f), shape = RoundedCornerShape(6.dp)) {
+                                            Text(
+                                                text = stat.categoryLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = catColor,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -384,6 +413,7 @@ fun AnalyticsScreen(viewModel: BaristamaViewModel) {
                     }
                 }
             }
+        }
         }
     }
 }

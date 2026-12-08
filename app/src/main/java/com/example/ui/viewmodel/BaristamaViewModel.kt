@@ -1,8 +1,11 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.firebase.BaristamaRepository
 import com.example.data.firebase.MemberLoginOutcome
 import com.example.data.local.CachedPortalSnapshot
@@ -25,6 +28,7 @@ import com.example.data.model.QuizQuestion
 import com.example.data.model.ScoutMember
 import com.example.data.model.StaffAccount
 import com.example.data.model.UserPresence
+import com.example.util.ApkUpdateUtils
 import com.example.util.DateUtils
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -46,6 +50,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -107,6 +112,15 @@ class BaristamaViewModel(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _apkTransferProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val apkTransferProgress: StateFlow<Pair<Int, Int>?> = _apkTransferProgress.asStateFlow()
+
+    private val _apkTransferLabel = MutableStateFlow<String?>(null)
+    val apkTransferLabel: StateFlow<String?> = _apkTransferLabel.asStateFlow()
 
     private val cacheLock = Any()
     private val _cachedSnapshot = MutableStateFlow(portalCache.load())
@@ -310,6 +324,11 @@ class BaristamaViewModel(
                         .onFailure { err ->
                             _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
                         }
+                    repository.syncAdminInstalledVersion(
+                        uid = currentUserId,
+                        installedVersionCode = BuildConfig.VERSION_CODE,
+                        installedVersionName = BuildConfig.VERSION_NAME
+                    )
                     repository.purgeOrphanedStudentRecords()
                     repository.syncAllMemberLoginsForUser(currentUserId)
                 } finally {
@@ -468,6 +487,70 @@ class BaristamaViewModel(
                     }
             } finally {
                 _isBusy.value = false
+            }
+        }
+    }
+
+    fun refreshPageData(onNetworkRefresh: () -> Unit = {}) {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            onNetworkRefresh()
+            try {
+                if (currentUserId.isBlank()) {
+                    delay(350)
+                    _feedbackMessage.value = "Tampilan halaman diperbarui."
+                    return@launch
+                }
+                if (isMemberPinSession) {
+                    val acc = _latestPinAccount.value
+                    if (acc != null) {
+                        repository.authenticateMemberOnline(acc.username, acc.pinCode)
+                            .onSuccess { outcome ->
+                                when (outcome) {
+                                    is MemberLoginOutcome.Success -> {
+                                        val fresh = outcome.session.account
+                                        _latestPinAccount.value = fresh
+                                        _linkedMemberId.value = fresh.linkedMemberId
+                                        _activeRole.value = fresh.appRole
+                                        _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
+                                        portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                    }
+                                    is MemberLoginOutcome.Inactive -> {
+                                        portalCache.setAutoRestoreSession(false)
+                                        _sessionInvalidatedMessage.value =
+                                            "Akun \"${outcome.fullName}\" sedang dinonaktifkan oleh Admin."
+                                    }
+                                    MemberLoginOutcome.NotFound -> {
+                                        portalCache.setAutoRestoreSession(false)
+                                        _sessionInvalidatedMessage.value =
+                                            "Username atau PIN akun Anda telah diubah atau dihapus oleh Admin. Silakan masuk ulang."
+                                    }
+                                }
+                            }
+                    }
+                } else {
+                    repository.syncAdminInstalledVersion(
+                        uid = currentUserId,
+                        installedVersionCode = BuildConfig.VERSION_CODE,
+                        installedVersionName = BuildConfig.VERSION_NAME
+                    )
+                    repository.purgeOrphanedStudentRecords()
+                }
+
+                val res = repository.refreshWorkspaceFromServer(
+                    hostUserId = currentUserId,
+                    isStudentSession = isMemberPinSession,
+                    linkedMemberId = _linkedMemberId.value
+                )
+                delay(300)
+                if (res.isSuccess) {
+                    _feedbackMessage.value = "Halaman & data terbaru berhasil disinkronkan!"
+                } else {
+                    _feedbackMessage.value = "Koneksi lambat/offline, menampilkan data tersimpan."
+                }
+            } finally {
+                _isRefreshing.value = false
             }
         }
     }
@@ -1174,6 +1257,97 @@ class BaristamaViewModel(
     }
 
     fun resetAppConfigToDefault() = saveAppConfig(BaristamaAppConfig())
+
+    fun uploadAppUpdateApk(context: Context, uri: Uri) {
+        if (isMemberPinSession || _activeRole.value != AppRole.ADMIN || currentUserId.isBlank()) {
+            _feedbackMessage.value = "Hanya Admin yang dapat mengunggah file APK pembaruan."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _apkTransferLabel.value = "Memeriksa paket APK..."
+            _apkTransferProgress.value = 0 to 1
+            try {
+                val inspectResult = ApkUpdateUtils.inspectApkUri(context, uri)
+                val info = inspectResult.getOrElse { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "File APK tidak valid."
+                    return@launch
+                }
+                _apkTransferLabel.value = "Mengunggah ${info.fileName} (${ApkUpdateUtils.formatFileSize(info.fileSizeBytes)})..."
+                repository.uploadAppUpdateApk(
+                    context = context,
+                    uri = uri,
+                    inspectInfo = info,
+                    currentConfig = appConfigState.value
+                ) { done, total ->
+                    _apkTransferProgress.value = done to total
+                }.onSuccess { updated ->
+                    _appConfigLocal.value = updated
+                    updatePortalSnapshot { it.copy(appConfig = updated) }
+                    _feedbackMessage.value = "File ${info.fileName} (v${info.versionName}) siap untuk diunduh siswa langsung!"
+                }.onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Gagal mengunggah APK ke cloud."
+                }
+            } finally {
+                _apkTransferProgress.value = null
+                _apkTransferLabel.value = null
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun clearUploadedUpdateApk() {
+        if (isMemberPinSession || _activeRole.value != AppRole.ADMIN || currentUserId.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.clearUploadedUpdateApk(appConfigState.value)
+                    .onSuccess { updated ->
+                        _appConfigLocal.value = updated
+                        updatePortalSnapshot { it.copy(appConfig = updated) }
+                        _feedbackMessage.value = "File APK pembaruan langsung dihapus."
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menghapus file APK."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun downloadAndPrepareUpdateApk(
+        context: Context,
+        config: BaristamaAppConfig = appConfigState.value,
+        onReadyToInstall: (File) -> Unit
+    ) {
+        if (currentUserId.isBlank() || !config.hasDirectApk) {
+            _feedbackMessage.value = "File APK langsung belum tersedia."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _apkTransferLabel.value = "Mengunduh ${config.appApkFileName.ifBlank { "Baristama.apk" }}..."
+            _apkTransferProgress.value = 0 to config.appApkChunkCount.toInt().coerceAtLeast(1)
+            try {
+                repository.downloadAppUpdateApk(
+                    context = context,
+                    hostUserId = currentUserId,
+                    config = config
+                ) { done, total ->
+                    _apkTransferProgress.value = done to total
+                }.onSuccess { apkFile ->
+                    onReadyToInstall(apkFile)
+                }.onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Gagal mengunduh file APK pembaruan."
+                }
+            } finally {
+                _apkTransferProgress.value = null
+                _apkTransferLabel.value = null
+                _isBusy.value = false
+            }
+        }
+    }
 
     fun saveQuizAttempt(attempt: QuizAttempt) {
         if (currentUserId.isBlank()) {

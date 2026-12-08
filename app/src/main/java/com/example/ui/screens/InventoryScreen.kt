@@ -3,6 +3,11 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,6 +77,7 @@ import com.example.ui.components.CategoryTabsEditorDialog
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatMetricCard
@@ -222,79 +228,96 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )
 
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+                },
+                label = "inventory_tab_fade"
+            ) { currentTab ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
-                    SectionHeader(
-                        title = "Inventaris Perlengkapan Pramuka",
-                        subtitle = "Gudang & Logistik ${appConfig.appName} ${appConfig.schoolName}"
-                    )
+                    FadeInBlock {
+                        SectionHeader(
+                            title = "Inventaris Perlengkapan Pramuka",
+                            subtitle = "Gudang & Logistik ${appConfig.appName} ${appConfig.schoolName}"
+                        )
+                    }
                 }
 
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatMetricCard(
-                            title = "Total Unit",
-                            value = "$totalUnits",
-                            subtitle = "${items.size} jenis barang",
-                            icon = Icons.Rounded.Inventory2,
-                            accentColor = primaryColor,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StatMetricCard(
-                            title = "Tersedia",
-                            value = "$availableUnits",
-                            subtitle = "Dipinjam: $borrowedUnits unit",
-                            icon = Icons.Rounded.SwapHoriz,
-                            accentColor = ScoutGold,
-                            modifier = Modifier.weight(1f)
-                        )
+                    FadeInBlock(delayMillis = 30) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StatMetricCard(
+                                title = "Total Unit",
+                                value = "$totalUnits",
+                                subtitle = "${items.size} jenis barang",
+                                icon = Icons.Rounded.Inventory2,
+                                accentColor = primaryColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatMetricCard(
+                                title = "Tersedia",
+                                value = "$availableUnits",
+                                subtitle = "Dipinjam: $borrowedUnits unit",
+                                icon = Icons.Rounded.SwapHoriz,
+                                accentColor = ScoutGold,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
-                if (selectedTab == 0) {
+                if (currentTab == 0) {
                     item {
-                        EditableCategoryTabSection(
-                            title = "Kelompok Perlengkapan",
-                            categories = inventoryCategories,
-                            selectedCategory = selectedCategory,
-                            canEditTabs = canEditTabs,
-                            onSelectCategory = { selectedCategory = it },
-                            onEditTabsClick = { showEditTabsDialog = true }
-                        )
+                        FadeInBlock(delayMillis = 50) {
+                            EditableCategoryTabSection(
+                                title = "Kelompok Perlengkapan",
+                                categories = inventoryCategories,
+                                selectedCategory = selectedCategory,
+                                canEditTabs = canEditTabs,
+                                onSelectCategory = { selectedCategory = it },
+                                onEditTabsClick = { showEditTabsDialog = true }
+                            )
+                        }
                     }
 
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { pdfLauncher.launch("Inventaris_${appConfig.appName}.pdf") },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Ekspor PDF")
-                            }
-                            OutlinedButton(
-                                onClick = { csvLauncher.launch("Inventaris_${appConfig.appName}.csv") },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Ekspor Excel")
+                        FadeInBlock(delayMillis = 70) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { pdfLauncher.launch("Inventaris_${appConfig.appName}.pdf") },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ekspor PDF")
+                                }
+                                OutlinedButton(
+                                    onClick = { csvLauncher.launch("Inventaris_${appConfig.appName}.csv") },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ekspor Excel")
+                                }
                             }
                         }
                     }
 
                     if (filteredItems.isEmpty()) {
                         item {
-                            EmptyStatePanel(
-                                icon = Icons.Rounded.Inventory2,
-                                title = "Belum ada barang di kategori ini",
-                                subtitle = "Tambahkan perlengkapan perkemahan, latihan, upacara, P3K, atau administrasi."
-                            )
+                            FadeInBlock {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.Inventory2,
+                                    title = "Belum ada barang di kategori ini",
+                                    subtitle = "Tambahkan perlengkapan perkemahan, latihan, upacara, P3K, atau administrasi."
+                                )
+                            }
                         }
                     } else {
                         items(filteredItems, key = { it.id }) { item ->
@@ -303,6 +326,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                             } else {
                                 0f
                             }
+                            FadeInBlock {
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -403,16 +427,19 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 } else {
                     if (transactions.isEmpty()) {
                         item {
-                            EmptyStatePanel(
-                                icon = Icons.Rounded.History,
-                                title = "Belum ada riwayat transaksi",
-                                subtitle = "Transaksi barang masuk, keluar, peminjaman, dan pengembalian akan muncul di sini."
-                            )
+                            FadeInBlock {
+                                EmptyStatePanel(
+                                    icon = Icons.Rounded.History,
+                                    title = "Belum ada riwayat transaksi",
+                                    subtitle = "Transaksi barang masuk, keluar, peminjaman, dan pengembalian akan muncul di sini."
+                                )
+                            }
                         }
                     } else {
                         items(transactions, key = { it.id }) { tx ->
@@ -422,6 +449,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                 "PINJAM" -> Triple(StatusIzinContainer, StatusIzin, "Peminjaman")
                                 else -> Triple(primaryContainer, primaryColor, "Barang Keluar")
                             }
+                            FadeInBlock {
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -460,11 +488,13 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
 
                 item { Spacer(Modifier.height(72.dp)) }
+            }
             }
         }
     }

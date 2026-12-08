@@ -1,8 +1,11 @@
 package com.example.data.firebase
 
 import android.content.Context
+import android.net.Uri
 import android.util.Base64
 import com.example.R
+import com.example.util.ApkInspectInfo
+import com.example.util.ApkUpdateUtils
 import com.example.util.DateUtils
 import com.example.data.model.Achievement
 import com.example.data.model.AgendaEvent
@@ -51,6 +54,7 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 
 data class OnlineMemberSession(
     val account: StaffAccount,
@@ -499,6 +503,47 @@ class BaristamaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncAdminInstalledVersion(
+        uid: String,
+        installedVersionCode: Int,
+        installedVersionName: String
+    ): Result<Unit> {
+        if (uid.isBlank()) return Result.success(Unit)
+        val currentUid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (currentUid != uid) return Result.success(Unit)
+        val path = "users/$uid/appConfig/main"
+        return try {
+            val ref = userDoc(uid).collection("appConfig").document("main")
+            val snap = withTimeout(6_000L) { ref.get(Source.SERVER).await() }
+            if (!snap.exists()) {
+                val seeded = BaristamaAppConfig(
+                    latestAppVersionCode = installedVersionCode.toLong().coerceAtLeast(1L),
+                    latestAppVersionName = installedVersionName.trim()
+                )
+                ref.set(seeded.toSaveMap(uid)).await()
+            } else {
+                val serverCode = snap.getLong("latestAppVersionCode") ?: 1L
+                val serverName = snap.getString("latestAppVersionName").orEmpty().trim()
+                val targetCode = installedVersionCode.toLong().coerceAtLeast(1L)
+                val targetName = installedVersionName.trim()
+                if (targetCode > serverCode || serverName.isBlank()) {
+                    ref.update(
+                        mapOf(
+                            "latestAppVersionCode" to maxOf(serverCode, targetCode),
+                            "latestAppVersionName" to if (targetCode > serverCode || serverName.isBlank()) targetName else serverName,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -2345,6 +2390,294 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun refreshWorkspaceFromServer(
+        hostUserId: String,
+        isStudentSession: Boolean,
+        linkedMemberId: String
+    ): Result<Unit> {
+        if (hostUserId.isBlank()) return Result.success(Unit)
+        return try {
+            coroutineScope {
+                val baseCollections = mutableListOf(
+                    "appConfig",
+                    "attendanceSessions",
+                    "attendanceRecords",
+                    "learningMaterials",
+                    "quizQuestions",
+                    "quizAttempts",
+                    "agendaEvents",
+                    "assessments",
+                    "achievements",
+                    "galleryPhotos",
+                    "announcements"
+                )
+                if (!isStudentSession) {
+                    baseCollections += listOf(
+                        "staffAccounts",
+                        "members",
+                        "memberPresence",
+                        "inventoryItems",
+                        "inventoryTransactions"
+                    )
+                }
+                val tasks = baseCollections.map { col ->
+                    async {
+                        runCatching {
+                            withTimeout(7_000L) {
+                                userDoc(hostUserId).collection(col).get(Source.SERVER).await()
+                            }
+                        }
+                    }
+                }
+                val memberTask = if (isStudentSession && linkedMemberId.isNotBlank()) {
+                    async {
+                        runCatching {
+                            withTimeout(7_000L) {
+                                userDoc(hostUserId).collection("members").document(linkedMemberId).get(Source.SERVER).await()
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                val outcomes: List<Result<*>> = tasks.awaitAll() + listOfNotNull(memberTask?.await())
+                val anySucceeded = outcomes.any { it.isSuccess }
+                if (!anySucceeded) {
+                    val firstErr = outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }
+                    throw (firstErr ?: IllegalStateException("Tidak dapat terhubung ke server"))
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadAppUpdateApk(
+        context: Context,
+        uri: Uri,
+        inspectInfo: ApkInspectInfo,
+        currentConfig: BaristamaAppConfig,
+        onProgress: (uploadedChunks: Int, totalChunks: Int) -> Unit
+    ): Result<BaristamaAppConfig> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/appUpdates"
+        return try {
+            val uid = requireUserId()
+            val rawChunkBytes = 450_000 // divisible by 3 -> 600,000 Base64 chars (< 650,000 rule limit)
+            val totalChunks = ((inspectInfo.fileSizeBytes + rawChunkBytes - 1L) / rawChunkBytes)
+                .toInt()
+                .coerceAtLeast(1)
+            require(totalChunks <= 249) {
+                "Ukuran APK terlalu besar (maksimal sekitar 90 MB)."
+            }
+
+            val updateId = "apk_${inspectInfo.versionCode}_${System.currentTimeMillis()}"
+            val updateRef = userDoc(uid).collection("appUpdates").document(updateId)
+            path = updateRef.path
+
+            val parentPayload = mapOf(
+                "userId" to uid,
+                "updateId" to updateId,
+                "fileName" to inspectInfo.fileName.take(120),
+                "fileSizeBytes" to inspectInfo.fileSizeBytes,
+                "versionCode" to inspectInfo.versionCode,
+                "versionName" to inspectInfo.versionName.take(40),
+                "chunkCount" to totalChunks,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            updateRef.set(parentPayload).await()
+
+            var uploadedCount = 0
+            withContext(Dispatchers.IO) {
+                val resolver = context.contentResolver
+                resolver.openInputStream(uri)?.use { input ->
+                    val buffer = ByteArray(rawChunkBytes)
+                    val batchList = ArrayList<Pair<Int, String>>(4)
+                    var chunkIdx = 0
+
+                    suspend fun flushBatch() {
+                        if (batchList.isEmpty()) return
+                        coroutineScope {
+                            batchList.map { (idx, b64) ->
+                                async {
+                                    val chunkPayload = mapOf(
+                                        "userId" to uid,
+                                        "updateId" to updateId,
+                                        "chunkIndex" to idx,
+                                        "chunkData" to b64,
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                    updateRef.collection("chunks")
+                                        .document(idx.toString())
+                                        .set(chunkPayload)
+                                        .await()
+                                }
+                            }.awaitAll()
+                        }
+                        uploadedCount += batchList.size
+                        batchList.clear()
+                        withContext(Dispatchers.Main) {
+                            onProgress(uploadedCount.coerceAtMost(totalChunks), totalChunks)
+                        }
+                    }
+
+                    while (true) {
+                        var filled = 0
+                        while (filled < rawChunkBytes) {
+                            val n = input.read(buffer, filled, rawChunkBytes - filled)
+                            if (n <= 0) break
+                            filled += n
+                        }
+                        if (filled <= 0) break
+                        val b64 = Base64.encodeToString(buffer, 0, filled, Base64.NO_WRAP)
+                        batchList += (chunkIdx to b64)
+                        chunkIdx++
+                        if (batchList.size >= 4) {
+                            flushBatch()
+                        }
+                    }
+                    flushBatch()
+                } ?: error("Tidak dapat membaca file APK dari perangkat.")
+            }
+
+            val updatedConfig = currentConfig.copy(
+                id = "main",
+                latestAppVersionCode = maxOf(inspectInfo.versionCode, currentConfig.latestAppVersionCode),
+                latestAppVersionName = inspectInfo.versionName,
+                appApkFileName = inspectInfo.fileName,
+                appApkFileSizeBytes = inspectInfo.fileSizeBytes,
+                appApkChunkCount = uploadedCount.toLong().coerceAtLeast(1L),
+                appApkUpdateId = updateId
+            )
+            saveAppConfig(updatedConfig).getOrThrow()
+
+            // Remove older APK update docs in background after new config is safely stored
+            runCatching {
+                val allUpdates = userDoc(uid).collection("appUpdates").get().await()
+                allUpdates.documents.filter { it.id != updateId }.forEach { oldDoc ->
+                    val oldChunks = runCatching { oldDoc.reference.collection("chunks").get().await() }.getOrNull()
+                    oldChunks?.documents?.chunked(200)?.forEach { group ->
+                        val b = db.batch()
+                        group.forEach { b.delete(it.reference) }
+                        runCatching { b.commit().await() }
+                    }
+                    runCatching { oldDoc.reference.delete().await() }
+                }
+            }
+
+            Result.success(updatedConfig)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearUploadedUpdateApk(currentConfig: BaristamaAppConfig): Result<BaristamaAppConfig> {
+        val path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/appUpdates"
+        return try {
+            val uid = requireUserId()
+            val updatedConfig = currentConfig.copy(
+                id = "main",
+                appApkFileName = "",
+                appApkFileSizeBytes = 0L,
+                appApkChunkCount = 0L,
+                appApkUpdateId = ""
+            )
+            saveAppConfig(updatedConfig).getOrThrow()
+
+            runCatching {
+                val allUpdates = userDoc(uid).collection("appUpdates").get().await()
+                allUpdates.documents.forEach { doc ->
+                    val chunks = runCatching { doc.reference.collection("chunks").get().await() }.getOrNull()
+                    chunks?.documents?.chunked(200)?.forEach { group ->
+                        val b = db.batch()
+                        group.forEach { b.delete(it.reference) }
+                        runCatching { b.commit().await() }
+                    }
+                    runCatching { doc.reference.delete().await() }
+                }
+            }
+
+            Result.success(updatedConfig)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadAppUpdateApk(
+        context: Context,
+        hostUserId: String,
+        config: BaristamaAppConfig,
+        onProgress: (downloadedChunks: Int, totalChunks: Int) -> Unit
+    ): Result<File> {
+        val uid = hostUserId.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
+        val updateId = config.appApkUpdateId.trim()
+        val totalChunks = config.appApkChunkCount.toInt()
+        if (uid.isBlank() || updateId.isBlank() || totalChunks <= 0) {
+            return Result.failure(IllegalStateException("File APK pembaruan langsung belum tersedia."))
+        }
+        val path = "users/$uid/appUpdates/$updateId"
+        return try {
+            val targetFile = ApkUpdateUtils.getCachedApkFile(context, updateId)
+            if (targetFile.exists() && config.appApkFileSizeBytes > 0L && targetFile.length() == config.appApkFileSizeBytes) {
+                onProgress(totalChunks, totalChunks)
+                return Result.success(targetFile)
+            }
+
+            ApkUpdateUtils.clearOldCachedApks(context, keepUpdateId = updateId)
+            val tempFile = File(ApkUpdateUtils.getUpdatesCacheDir(context), "${updateId}.part")
+            val chunksCol = userDoc(uid).collection("appUpdates").document(updateId).collection("chunks")
+
+            withContext(Dispatchers.IO) {
+                FileOutputStream(tempFile).use { fos ->
+                    var downloaded = 0
+                    val allIndices = (0 until totalChunks).toList()
+                    for (group in allIndices.chunked(4)) {
+                        val snaps = coroutineScope {
+                            group.map { idx ->
+                                async {
+                                    chunksCol.document(idx.toString()).get().await()
+                                }
+                            }.awaitAll()
+                        }
+                        for (snap in snaps) {
+                            val b64 = snap.getString("chunkData").orEmpty()
+                            if (b64.isBlank()) {
+                                error("Potongan file APK tidak lengkap di server. Coba lagi sebentar.")
+                            }
+                            val decoded = Base64.decode(b64, Base64.DEFAULT)
+                            fos.write(decoded)
+                        }
+                        downloaded += group.size
+                        withContext(Dispatchers.Main) {
+                            onProgress(downloaded.coerceAtMost(totalChunks), totalChunks)
+                        }
+                    }
+                    fos.flush()
+                }
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+            }
+            Result.success(targetFile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
     }

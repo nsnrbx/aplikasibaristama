@@ -124,6 +124,7 @@ import com.example.ui.components.CategoryTabsEditorDialog
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.ScoutSymbolIllustration
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.decodePhotoModel
@@ -212,11 +213,12 @@ fun LearningCenterScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
+                FadeInBlock {
+                    Card(
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val learningHeaderModel = remember(appConfig.customLearningImageUri) {
                             decodePhotoModel(appConfig.customLearningImageUri)
@@ -254,45 +256,53 @@ fun LearningCenterScreen(
                             }
                         }
                     }
+                    }
                 }
             }
 
             item {
-                EditableCategoryTabSection(
-                    title = "Kategori Bahan Ajar",
-                    categories = learningCategories,
-                    selectedCategory = selectedCategory,
-                    canEditTabs = canEditTabs,
-                    allLabel = null,
-                    wrapTabs = true,
-                    onSelectCategory = { selectedCategory = it },
-                    onEditTabsClick = { showEditTabsDialog = true },
-                    countsByCategory = countsByCategory
-                )
+                FadeInBlock(delayMillis = 30) {
+                    EditableCategoryTabSection(
+                        title = "Kategori Bahan Ajar",
+                        categories = learningCategories,
+                        selectedCategory = selectedCategory,
+                        canEditTabs = canEditTabs,
+                        allLabel = null,
+                        wrapTabs = true,
+                        onSelectCategory = { selectedCategory = it },
+                        onEditTabsClick = { showEditTabsDialog = true },
+                        countsByCategory = countsByCategory
+                    )
+                }
             }
 
             if (selectedCategory.isBlank()) {
                 item {
-                    EmptyStatePanel(
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        title = "Pilih Kategori Bahan Ajar",
-                        subtitle = "Silakan ketuk salah satu kategori tab di atas untuk menampilkan bahan ajar yang tersedia."
-                    )
+                    FadeInBlock(delayMillis = 60) {
+                        EmptyStatePanel(
+                            icon = Icons.AutoMirrored.Rounded.MenuBook,
+                            title = "Pilih Kategori Bahan Ajar",
+                            subtitle = "Silakan ketuk salah satu kategori tab di atas untuk menampilkan bahan ajar yang tersedia."
+                        )
+                    }
                 }
             } else if (filtered.isEmpty()) {
                 item {
-                    EmptyStatePanel(
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        title = "Belum ada materi di tab ini",
-                        subtitle = if (canEdit) {
-                            "Admin atau Pembina dapat mengunggah materi PDF atau teks melalui tombol +."
-                        } else {
-                            "Pilih kategori lain untuk membaca materi kepramukaan."
-                        }
-                    )
+                    FadeInBlock(delayMillis = 60) {
+                        EmptyStatePanel(
+                            icon = Icons.AutoMirrored.Rounded.MenuBook,
+                            title = "Belum ada materi di tab ini",
+                            subtitle = if (canEdit) {
+                                "Admin atau Pembina dapat mengunggah materi PDF atau teks melalui tombol +."
+                            } else {
+                                "Pilih kategori lain untuk membaca materi kepramukaan."
+                            }
+                        )
+                    }
                 }
             } else {
                 items(filtered, key = { it.id }) { mat ->
+                    FadeInBlock {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -371,6 +381,7 @@ fun LearningCenterScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

@@ -68,6 +68,7 @@ import com.example.data.model.GalleryPhoto
 import com.example.ui.components.BaristamaScrollableTabs
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
@@ -143,50 +144,58 @@ fun GalleryScreen(viewModel: BaristamaViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                SectionHeader(
-                    title = "Galeri Dokumentasi ${appConfig.appName}",
-                    subtitle = "Album foto kegiatan Gudep ${appConfig.gudepNumber} ${appConfig.schoolName}"
-                )
+                FadeInBlock {
+                    SectionHeader(
+                        title = "Galeri Dokumentasi ${appConfig.appName}",
+                        subtitle = "Album foto kegiatan Gudep ${appConfig.gudepNumber} ${appConfig.schoolName}"
+                    )
+                }
             }
 
             item {
-                BaristamaScrollableTabs(
-                    tabs = GALLERY_CATEGORIES.map { PillTabItem(it) },
-                    selectedIndex = GALLERY_CATEGORIES.indexOf(selectedCategory).coerceAtLeast(0),
-                    onSelect = { selectedCategory = GALLERY_CATEGORIES[it] }
-                )
+                FadeInBlock(delayMillis = 30) {
+                    BaristamaScrollableTabs(
+                        tabs = GALLERY_CATEGORIES.map { PillTabItem(it) },
+                        selectedIndex = GALLERY_CATEGORIES.indexOf(selectedCategory).coerceAtLeast(0),
+                        onSelect = { selectedCategory = GALLERY_CATEGORIES[it] }
+                    )
+                }
             }
 
             if (filteredPhotos.isEmpty()) {
                 item {
-                    EmptyStatePanel(
-                        icon = Icons.Rounded.PhotoLibrary,
-                        title = "Belum ada dokumentasi foto",
-                        subtitle = if (canEdit) "Unggah foto kegiatan latihan, perkemahan, lomba, atau pelantikan." else "Foto dokumentasi kegiatan akan tampil di sini."
-                    )
+                    FadeInBlock(delayMillis = 60) {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.PhotoLibrary,
+                            title = "Belum ada dokumentasi foto",
+                            subtitle = if (canEdit) "Unggah foto kegiatan latihan, perkemahan, lomba, atau pelantikan." else "Foto dokumentasi kegiatan akan tampil di sini."
+                        )
+                    }
                 }
             } else {
                 val rows = filteredPhotos.chunked(2)
                 items(rows) { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        pair.forEach { photo ->
-                            GalleryPhotoCard(
-                                photo = photo,
-                                canEdit = canEdit,
-                                onClick = { selectedPhoto = photo },
-                                onEdit = {
-                                    editingPhoto = photo
-                                    showFormDialog = true
-                                },
-                                onDelete = { pendingDeletePhoto = photo },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(Modifier.weight(1f))
+                    FadeInBlock {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { photo ->
+                                GalleryPhotoCard(
+                                    photo = photo,
+                                    canEdit = canEdit,
+                                    onClick = { selectedPhoto = photo },
+                                    onEdit = {
+                                        editingPhoto = photo
+                                        showFormDialog = true
+                                    },
+                                    onDelete = { pendingDeletePhoto = photo },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }

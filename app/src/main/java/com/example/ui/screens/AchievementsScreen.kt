@@ -69,6 +69,7 @@ import com.example.data.model.Achievement
 import com.example.data.model.AppRole
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatMetricCard
@@ -128,10 +129,11 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
+                FadeInBlock {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val headerBannerModel = remember(appConfig.customAchievementsImageUri) {
                             decodePhotoModel(appConfig.customAchievementsImageUri)
@@ -187,18 +189,22 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                         }
                     }
                 }
+                }
             }
 
             if (list.isEmpty()) {
                 item {
-                    EmptyStatePanel(
-                        icon = Icons.Rounded.EmojiEvents,
-                        title = "Belum ada catatan prestasi",
-                        subtitle = if (canEdit) "Tambahkan piala dan piagam kejuaraan Gugus Depan." else "Catatan kejuaraan gugus depan akan muncul di sini."
-                    )
+                    FadeInBlock(delayMillis = 40) {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.EmojiEvents,
+                            title = "Belum ada catatan prestasi",
+                            subtitle = if (canEdit) "Tambahkan piala dan piagam kejuaraan Gugus Depan." else "Catatan kejuaraan gugus depan akan muncul di sini."
+                        )
+                    }
                 }
             } else {
                 items(list, key = { it.id }) { item ->
+                    FadeInBlock {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -264,6 +270,7 @@ fun AchievementsScreen(viewModel: BaristamaViewModel) {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

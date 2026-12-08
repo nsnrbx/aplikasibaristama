@@ -4,6 +4,11 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,12 +42,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
@@ -52,6 +59,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -64,6 +72,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
@@ -91,6 +100,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.data.model.AppRole
 import com.example.data.model.AppThemeMode
 import com.example.data.model.AppThemePalette
@@ -101,6 +111,7 @@ import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.BaristamaWordmark
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.FadeInBlock
 import com.example.ui.components.PhotoCropResizeDialog
 import com.example.ui.components.PillTabItem
 import com.example.ui.components.RoleBadgePill
@@ -112,6 +123,7 @@ import com.example.ui.theme.ScoutOnGoldContainer
 import com.example.ui.theme.ScoutRed
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.ApkUpdateUtils
 import com.example.util.DateUtils
 import com.example.util.ExportUtils
 import com.example.util.QrBitmapImage
@@ -133,6 +145,8 @@ fun SettingsScreen(
     val achievementsState by viewModel.achievementsState.collectAsStateWithLifecycle()
     val inventoryState by viewModel.inventoryState.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
+    val apkTransferProgress by viewModel.apkTransferProgress.collectAsStateWithLifecycle()
+    val apkTransferLabel by viewModel.apkTransferLabel.collectAsStateWithLifecycle()
 
     val staffList = (staffState as? UiState.Success)?.data.orEmpty()
     val members = (membersState as? UiState.Success)?.data.orEmpty()
@@ -184,6 +198,22 @@ fun SettingsScreen(
         }
     }
 
+    val exportPinPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri: Uri? ->
+        uri?.let {
+            ExportUtils.writeStudentPinPdfReport(
+                context = context,
+                uri = it,
+                appName = appConfig.appName,
+                schoolName = appConfig.schoolName,
+                gudepNumber = appConfig.gudepNumber,
+                accounts = staffList,
+                members = members
+            )
+                .onSuccess { viewModel.showMessage("PDF Username & PIN siswa berhasil disimpan!") }
+                .onFailure { e -> viewModel.showMessage("Gagal ekspor PDF PIN: ${e.localizedMessage}") }
+        }
+    }
+
     if (isStudent) {
         // STRICT STUDENT VIEW: Only profile, own digital QR card (if linked & enabled), Gudep identity, and Sign Out.
         LazyColumn(
@@ -192,17 +222,20 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                SectionHeader(
-                    title = "Profil Anggota",
-                    subtitle = "Informasi akun dan kartu tanda anggota Anda"
-                )
+                FadeInBlock {
+                    SectionHeader(
+                        title = "Profil Anggota",
+                        subtitle = "Informasi akun dan kartu tanda anggota Anda"
+                    )
+                }
             }
 
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
+                FadeInBlock(delayMillis = 30) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -247,14 +280,16 @@ fun SettingsScreen(
                         }
                     }
                 }
+                }
             }
 
             if (linkedMember != null && appConfig.studentAllowQrCard) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.45f))
-                    ) {
+                    FadeInBlock(delayMillis = 60) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.45f))
+                        ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -338,26 +373,31 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    }
                 }
             }
 
             item {
-                GudepIdentityCard(appConfig)
+                FadeInBlock {
+                    GudepIdentityCard(appConfig)
+                }
             }
 
             item {
-                Button(
-                    onClick = onSignOut,
-                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("sign_out_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Keluar dari Akun Anggota")
+                FadeInBlock {
+                    Button(
+                        onClick = onSignOut,
+                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("sign_out_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Keluar dari Akun Anggota")
+                    }
                 }
                 Spacer(Modifier.height(48.dp))
             }
@@ -386,34 +426,50 @@ fun SettingsScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 
+        AnimatedContent(
+            targetState = if (isAdminOwner) adminTabIndex else -1,
+            transitionSpec = {
+                fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+            },
+            label = "settings_subtab_fade"
+        ) { currentTab ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (isAdminOwner && adminTabIndex == 0) {
+            if (currentTab == 0) {
                 // IN-APP ADMIN APP CUSTOMIZER ("Admin bisa mengubah aplikasi di dalam aplikasi itu sendiri")
                 item {
-                    AppCustomizerPanel(
-                        current = appConfig,
-                        onSave = { updated -> viewModel.saveAppConfig(updated) },
-                        onRequestResetDefault = { showResetConfigConfirm = true }
-                    )
+                    FadeInBlock {
+                        AppCustomizerPanel(
+                            current = appConfig,
+                            apkTransferProgress = apkTransferProgress,
+                            apkTransferLabel = apkTransferLabel,
+                            onUploadApkUri = { uri -> viewModel.uploadAppUpdateApk(context, uri) },
+                            onClearApk = { viewModel.clearUploadedUpdateApk() },
+                            onSave = { updated -> viewModel.saveAppConfig(updated) },
+                            onRequestResetDefault = { showResetConfigConfirm = true }
+                        )
+                    }
                 }
-            } else if (isAdminOwner && adminTabIndex == 1) {
+            } else if (currentTab == 1) {
                 // USERNAME & PIN MEMBER ACCOUNT MANAGEMENT
                 item {
-                    SectionHeader(
-                        title = "Akun Login Anggota (Username & PIN)",
-                        subtitle = "Buat Username & PIN di sini agar Anggota dapat masuk tanpa Akun Google."
-                    )
+                    FadeInBlock {
+                        SectionHeader(
+                            title = "Akun Login Anggota (Username & PIN)",
+                            subtitle = "Buat Username & PIN di sini agar Anggota dapat masuk tanpa Akun Google."
+                        )
+                    }
                 }
 
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
+                    FadeInBlock(delayMillis = 30) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
@@ -441,8 +497,45 @@ fun SettingsScreen(
                                     Text("Ekspor (.json)")
                                 }
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { exportPinPdfLauncher.launch("Daftar_PIN_Siswa_${appConfig.appName}.pdf") },
+                                    enabled = staffList.isNotEmpty(),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_export_pin_pdf_button")
+                                ) {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Simpan PDF PIN")
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        ExportUtils.shareStudentPinPdf(
+                                            context = context,
+                                            appName = appConfig.appName,
+                                            schoolName = appConfig.schoolName,
+                                            gudepNumber = appConfig.gudepNumber,
+                                            accounts = staffList,
+                                            members = members
+                                        ).onFailure { e ->
+                                            viewModel.showMessage("Gagal membagikan PDF: ${e.localizedMessage}")
+                                        }
+                                    },
+                                    enabled = staffList.isNotEmpty(),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_share_pin_pdf_button")
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Bagikan PDF PIN")
+                                }
+                            }
                             Text(
-                                text = "Bagikan berkas .json ke HP anggota lain jika anggota login di perangkat berbeda, atau gunakan tombol Kunci Layar untuk memakai perangkat ini bersama.",
+                                text = "Bagikan PDF daftar Username & PIN ke siswa, atau kirim berkas .json untuk perangkat anggota.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -472,22 +565,26 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    }
                 }
 
                 if (staffList.isEmpty()) {
                     item {
-                        EmptyStatePanel(
-                            icon = Icons.Rounded.Key,
-                            title = "Belum ada akun Username & PIN",
-                            subtitle = "Tekan 'Buat Akun PIN' di atas atau buka menu Data Anggota untuk membuatkan akun siswa."
-                        )
+                        FadeInBlock(delayMillis = 60) {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.Key,
+                                title = "Belum ada akun Username & PIN",
+                                subtitle = "Tekan 'Buat Akun PIN' di atas atau buka menu Data Anggota untuk membuatkan akun siswa."
+                            )
+                        }
                     }
                 } else {
                     item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
+                        FadeInBlock(delayMillis = 60) {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 staffList.forEachIndexed { idx, acc ->
                                     if (idx > 0) HorizontalDivider()
@@ -581,22 +678,26 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
             } else {
                 // PROFILE, LOCK TO MEMBER LOGIN, IDENTITY, BACKUP & SIGN OUT
                 item {
-                    SectionHeader(
-                        title = "Profil & Keamanan Gugus Depan",
-                        subtitle = "Akun Google Admin, kunci perangkat ke login anggota, dan cadangan data"
-                    )
+                    FadeInBlock {
+                        SectionHeader(
+                            title = "Profil & Keamanan Gugus Depan",
+                            subtitle = "Akun Google Admin, kunci perangkat ke login anggota, dan cadangan data"
+                        )
+                    }
                 }
 
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
+                    FadeInBlock(delayMillis = 30) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -627,17 +728,21 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    }
                 }
 
                 item {
-                    GudepIdentityCard(appConfig)
+                    FadeInBlock(delayMillis = 60) {
+                        GudepIdentityCard(appConfig)
+                    }
                 }
 
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
+                    FadeInBlock(delayMillis = 90) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Cadangan, Pulihkan & Bersihkan Data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -677,26 +782,30 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    }
                 }
 
                 item {
-                    Button(
-                        onClick = onSignOut,
-                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("sign_out_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Keluar dari Akun Google")
+                    FadeInBlock {
+                        Button(
+                            onClick = onSignOut,
+                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Keluar dari Akun Google")
+                        }
                     }
                 }
             }
 
             item { Spacer(Modifier.height(48.dp)) }
+        }
         }
     }
 
@@ -809,6 +918,10 @@ private fun GudepIdentityCard(appConfig: BaristamaAppConfig) {
 @Composable
 private fun AppCustomizerPanel(
     current: BaristamaAppConfig,
+    apkTransferProgress: Pair<Int, Int>?,
+    apkTransferLabel: String?,
+    onUploadApkUri: (Uri) -> Unit,
+    onClearApk: () -> Unit,
     onSave: (BaristamaAppConfig) -> Unit,
     onRequestResetDefault: () -> Unit
 ) {
@@ -837,6 +950,16 @@ private fun AppCustomizerPanel(
     var allowAchievements by remember(current) { mutableStateOf(current.studentAllowAchievements) }
     var allowGallery by remember(current) { mutableStateOf(current.studentAllowGallery) }
     var allowQrCard by remember(current) { mutableStateOf(current.studentAllowQrCard) }
+    var appUpdateUrl by remember(current) { mutableStateOf(current.appUpdateUrl) }
+    var latestAppVersionName by remember(current) {
+        mutableStateOf(current.latestAppVersionName.ifBlank { BuildConfig.VERSION_NAME })
+    }
+    var notifyStudentUpdate by remember(current) {
+        mutableStateOf(
+            current.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) ||
+                current.latestAppVersionCode > BuildConfig.VERSION_CODE.toLong()
+        )
+    }
 
     LaunchedEffect(current) {
         appName = current.appName
@@ -864,6 +987,10 @@ private fun AppCustomizerPanel(
         allowAchievements = current.studentAllowAchievements
         allowGallery = current.studentAllowGallery
         allowQrCard = current.studentAllowQrCard
+        appUpdateUrl = current.appUpdateUrl
+        latestAppVersionName = current.latestAppVersionName.ifBlank { BuildConfig.VERSION_NAME }
+        notifyStudentUpdate = current.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) ||
+            current.latestAppVersionCode > BuildConfig.VERSION_CODE.toLong()
     }
 
     var activeImageSlotKey by remember { mutableStateOf<String?>(null) }
@@ -874,6 +1001,12 @@ private fun AppCustomizerPanel(
         val slot = activeImageSlotKey
         if (uri != null && slot != null) {
             pendingSlotCrop = slot to uri.toString()
+        }
+    }
+
+    val apkFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            onUploadApkUri(uri)
         }
     }
 
@@ -1155,8 +1288,195 @@ private fun AppCustomizerPanel(
             }
         }
 
+        // 4. App Version Sync, Direct .apk Upload & Optional Google Drive Update Link
+        FadeInBlock {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = primaryColor)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pembaruan Aplikasi Langsung (.apk) & Link", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Versi aplikasi Admin saat ini: v${BuildConfig.VERSION_NAME} (Kode ${BuildConfig.VERSION_CODE}). Sisipkan file .apk agar siswa bisa mengunduh dan memperbarui langsung tanpa repot ke Google Drive.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+
+                    // Direct APK upload card
+                    Surface(
+                        color = if (current.hasDirectApk) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (current.hasDirectApk) primaryColor.copy(alpha = 0.4f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (current.hasDirectApk) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "APK Langsung Tersedia: ${current.appApkFileName.ifBlank { "Baristama.apk" }}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = primaryColor
+                                        )
+                                        Text(
+                                            text = "Versi v${current.latestAppVersionName.ifBlank { current.latestAppVersionCode.toString() }} • ${ApkUpdateUtils.formatFileSize(current.appApkFileSizeBytes)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "APK aktif",
+                                        tint = primaryColor
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Belum ada file .apk langsung diunggah. Pilih file .apk dari HP Anda agar siswa dapat menekan 'Update Aplikasi' langsung di menu Tentang Aplikasi.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (apkTransferProgress != null) {
+                                val (done, total) = apkTransferProgress
+                                val frac = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = apkTransferLabel ?: "Mengunggah APK ($done/$total)...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryColor
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { frac },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        apkFilePicker.launch(
+                                            arrayOf(
+                                                "application/vnd.android.package-archive",
+                                                "application/octet-stream",
+                                                "*/*"
+                                            )
+                                        )
+                                    },
+                                    enabled = apkTransferProgress == null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_upload_apk_button")
+                                ) {
+                                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (current.hasDirectApk) "Ganti File .apk" else "Sisipkan File .apk")
+                                }
+                                if (current.hasDirectApk && apkTransferProgress == null) {
+                                    OutlinedButton(
+                                        onClick = onClearApk,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_clear_apk_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus file APK", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Hapus")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = appUpdateUrl,
+                        onValueChange = { appUpdateUrl = it },
+                        label = { Text("Link Google Drive Update Aplikasi (Opsional)") },
+                        placeholder = { Text("https://drive.google.com/...") },
+                        trailingIcon = {
+                            if (appUpdateUrl.isNotBlank()) {
+                                IconButton(onClick = { appUpdateUrl = "" }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Hapus link")
+                                }
+                            }
+                        },
+                        supportingText = {
+                            Text("Opsional — boleh dikosongkan jika sudah menyisipkan file .apk di atas.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_update_url_input")
+                    )
+                    OutlinedTextField(
+                        value = latestAppVersionName,
+                        onValueChange = { newVal ->
+                            latestAppVersionName = newVal
+                            if (newVal.trim().isNotBlank() && newVal.trim() != BuildConfig.VERSION_NAME.trim()) {
+                                notifyStudentUpdate = true
+                            }
+                        },
+                        label = { Text("Versi Terbaru untuk Siswa") },
+                        placeholder = { Text(BuildConfig.VERSION_NAME) },
+                        supportingText = {
+                            Text("Samakan dengan versi APK terbaru agar sistem membandingkan versi siswa dengan Admin.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_latest_version_input")
+                    )
+                    ToggleConfigRow(
+                        label = "Munculkan Notifikasi Update di Akun Siswa",
+                        checked = notifyStudentUpdate
+                    ) { notifyStudentUpdate = it }
+                }
+            }
+        }
+
         Button(
             onClick = {
+                val resolvedVersionCode = if (notifyStudentUpdate) {
+                    maxOf(current.latestAppVersionCode, BuildConfig.VERSION_CODE.toLong() + 1L)
+                } else {
+                    BuildConfig.VERSION_CODE.toLong().coerceAtLeast(1L)
+                }
+                val resolvedVersionName = latestAppVersionName.trim().ifBlank { BuildConfig.VERSION_NAME }
                 onSave(
                     current.copy(
                         appName = appName,
@@ -1183,7 +1503,10 @@ private fun AppCustomizerPanel(
                         studentAllowAssessment = allowAssessment,
                         studentAllowAchievements = allowAchievements,
                         studentAllowGallery = allowGallery,
-                        studentAllowQrCard = allowQrCard
+                        studentAllowQrCard = allowQrCard,
+                        appUpdateUrl = appUpdateUrl.trim(),
+                        latestAppVersionCode = resolvedVersionCode,
+                        latestAppVersionName = resolvedVersionName
                     )
                 )
             },

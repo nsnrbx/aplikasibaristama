@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -53,12 +56,16 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -77,6 +84,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -92,6 +101,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +110,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.data.model.AppRole
 import com.example.data.model.NavMenu
 import com.example.ui.components.BaristamaScrollableTabs
@@ -109,9 +120,12 @@ import com.example.ui.components.RoleBadgePill
 import com.example.ui.theme.ScoutRed
 import com.example.ui.theme.ScoutRedContainer
 import com.example.ui.viewmodel.BaristamaViewModel
+import com.example.util.ApkInstallLaunchResult
+import com.example.util.ApkUpdateUtils
 import com.example.util.NetworkStatusBanner
 import com.example.util.rememberNetworkStatus
 import kotlinx.coroutines.launch
+import java.io.File
 
 fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
     NavMenu.DASHBOARD -> Icons.Rounded.Dashboard
@@ -139,12 +153,18 @@ fun MainAppShell(
     onSignOut: () -> Unit,
     onLockForMemberLogin: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val activePortalName by viewModel.activePortalName.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val apkTransferProgress by viewModel.apkTransferProgress.collectAsStateWithLifecycle()
+    val apkTransferLabel by viewModel.apkTransferLabel.collectAsStateWithLifecycle()
+    var pendingInstallFile by remember { mutableStateOf<File?>(null) }
+    var showUnknownSourcesDialog by remember { mutableStateOf(false) }
     val primaryColor = MaterialTheme.colorScheme.primary
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
     val (networkStatus, refreshNetwork) = rememberNetworkStatus()
@@ -172,8 +192,10 @@ fun MainAppShell(
 
     var currentMenu by rememberSaveable { mutableStateOf(NavMenu.DASHBOARD) }
     var showPreviewRoleDialog by rememberSaveable { mutableStateOf(false) }
+    var dismissedUpdateKey by rememberSaveable { mutableStateOf("") }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
+    val pullToRefreshState = rememberPullToRefreshState()
 
     LaunchedEffect(feedbackMessage) {
         val msg = feedbackMessage
@@ -556,68 +578,251 @@ fun MainAppShell(
                             onRefresh = refreshNetwork,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        AnimatedContent(
-                            targetState = currentMenu,
-                            transitionSpec = {
-                                val forward = targetState.ordinal >= initialState.ordinal
-                                val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
-                                    dampingRatio = 0.86f,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                                (fadeIn(animationSpec = tween(260)) +
-                                    scaleIn(initialScale = 0.96f, animationSpec = tween(260)) +
-                                    slideInHorizontally(animationSpec = slideSpec) { width ->
-                                        if (forward) width / 3 else -width / 3
-                                    }).togetherWith(
-                                    fadeOut(animationSpec = tween(180)) +
-                                        scaleOut(targetScale = 0.98f, animationSpec = tween(180)) +
-                                        slideOutHorizontally(animationSpec = tween(220)) { width ->
-                                            if (forward) -width / 6 else width / 6
+                        PullToRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.refreshPageData(refreshNetwork) },
+                            state = pullToRefreshState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            AnimatedContent(
+                                targetState = currentMenu,
+                                transitionSpec = {
+                                    val forward = targetState.ordinal >= initialState.ordinal
+                                    val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                                        dampingRatio = 0.88f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                    (fadeIn(animationSpec = tween(320, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.97f, animationSpec = tween(320, easing = FastOutSlowInEasing)) +
+                                        slideInHorizontally(animationSpec = slideSpec) { width ->
+                                            if (forward) width / 4 else -width / 4
+                                        }).togetherWith(
+                                        fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
+                                            scaleOut(targetScale = 0.985f, animationSpec = tween(200)) +
+                                            slideOutHorizontally(animationSpec = tween(220)) { width ->
+                                                if (forward) -width / 6 else width / 6
+                                            }
+                                    )
+                                },
+                                label = "menu_transition"
+                            ) { menu ->
+                                when (menu) {
+                                    NavMenu.DASHBOARD -> DashboardScreen(
+                                        viewModel = viewModel,
+                                        onNavigate = { target ->
+                                            if (target in visibleMenus) currentMenu = target
                                         }
-                                )
-                            },
-                            label = "menu_transition"
-                        ) { menu ->
-                            when (menu) {
-                                NavMenu.DASHBOARD -> DashboardScreen(
-                                    viewModel = viewModel,
-                                    onNavigate = { target ->
-                                        if (target in visibleMenus) currentMenu = target
-                                    }
-                                )
-                                NavMenu.MEMBERS -> MembersScreen(viewModel = viewModel)
-                                NavMenu.ATTENDANCE -> AttendanceScreen(viewModel = viewModel)
-                                NavMenu.SCAN_ATTENDANCE -> StudentScanAttendanceScreen(viewModel = viewModel)
-                                NavMenu.ANALYTICS -> AnalyticsScreen(viewModel = viewModel)
-                                NavMenu.LEARNING -> LearningCenterScreen(
-                                    viewModel = viewModel,
-                                    onOpenQuiz = { currentMenu = NavMenu.QUIZ }
-                                )
-                                NavMenu.QUIZ -> QuizScreen(viewModel = viewModel)
-                                NavMenu.AGENDA -> AgendaScreen(viewModel = viewModel)
-                                NavMenu.ASSESSMENT -> AssessmentScreen(viewModel = viewModel)
-                                NavMenu.ACHIEVEMENTS -> AchievementsScreen(viewModel = viewModel)
-                                NavMenu.ADMINISTRATION -> AdministrationScreen(viewModel = viewModel)
-                                NavMenu.INVENTORY -> InventoryScreen(viewModel = viewModel)
-                                NavMenu.GALLERY -> GalleryScreen(viewModel = viewModel)
-                                NavMenu.PROFILE -> StudentProfileScreen(
-                                    viewModel = viewModel,
-                                    onSignOut = onSignOut
-                                )
-                                NavMenu.SETTINGS -> SettingsScreen(
-                                    viewModel = viewModel,
-                                    onLockForMemberLogin = onLockForMemberLogin,
-                                    onSignOut = onSignOut
-                                )
-                                NavMenu.ABOUT -> AboutAppScreen()
+                                    )
+                                    NavMenu.MEMBERS -> MembersScreen(viewModel = viewModel)
+                                    NavMenu.ATTENDANCE -> AttendanceScreen(viewModel = viewModel)
+                                    NavMenu.SCAN_ATTENDANCE -> StudentScanAttendanceScreen(viewModel = viewModel)
+                                    NavMenu.ANALYTICS -> AnalyticsScreen(viewModel = viewModel)
+                                    NavMenu.LEARNING -> LearningCenterScreen(
+                                        viewModel = viewModel,
+                                        onOpenQuiz = { currentMenu = NavMenu.QUIZ }
+                                    )
+                                    NavMenu.QUIZ -> QuizScreen(viewModel = viewModel)
+                                    NavMenu.AGENDA -> AgendaScreen(viewModel = viewModel)
+                                    NavMenu.ASSESSMENT -> AssessmentScreen(viewModel = viewModel)
+                                    NavMenu.ACHIEVEMENTS -> AchievementsScreen(viewModel = viewModel)
+                                    NavMenu.ADMINISTRATION -> AdministrationScreen(viewModel = viewModel)
+                                    NavMenu.INVENTORY -> InventoryScreen(viewModel = viewModel)
+                                    NavMenu.GALLERY -> GalleryScreen(viewModel = viewModel)
+                                    NavMenu.PROFILE -> StudentProfileScreen(
+                                        viewModel = viewModel,
+                                        onSignOut = onSignOut
+                                    )
+                                    NavMenu.SETTINGS -> SettingsScreen(
+                                        viewModel = viewModel,
+                                        onLockForMemberLogin = onLockForMemberLogin,
+                                        onSignOut = onSignOut
+                                    )
+                                    NavMenu.ABOUT -> AboutAppScreen(viewModel = viewModel)
+                                }
                             }
-                        }
                         }
                     }
                 }
             }
         }
+    }
+
+    val isStudentSession = activeRole == AppRole.ANGGOTA || viewModel.isMemberPinSession
+    val updateAvailableForStudent = isStudentSession &&
+        appConfig.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+    val currentUpdateKey = "${appConfig.latestAppVersionCode}|${appConfig.latestAppVersionName}|${appConfig.appApkUpdateId}|${appConfig.normalizedUpdateUrl}"
+
+    if (updateAvailableForStudent && dismissedUpdateKey != currentUpdateKey) {
+        val latestVersionLabel = appConfig.latestAppVersionName.trim()
+            .ifBlank { "v${appConfig.latestAppVersionCode}" }
+        AlertDialog(
+            onDismissRequest = {
+                if (apkTransferProgress == null) {
+                    dismissedUpdateKey = currentUpdateKey
+                }
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = "Pembaruan Aplikasi",
+                    tint = primaryColor,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Pembaruan Aplikasi Tersedia",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Silahkan update aplikasi ke versi terbaru",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = buildString {
+                            append("Versi terbaru Admin: $latestVersionLabel • Versi terpasang: ${BuildConfig.VERSION_NAME}. ")
+                            if (appConfig.hasDirectApk) {
+                                append("Ketuk Update untuk langsung mengunduh & memasang APK (${ApkUpdateUtils.formatFileSize(appConfig.appApkFileSizeBytes)}).")
+                            } else {
+                                append("Ketuk Update untuk mengunduh versi terbaru.")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (apkTransferProgress != null) {
+                        val (done, total) = apkTransferProgress!!
+                        val frac = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = apkTransferLabel ?: "Mengunduh APK ($done/$total)...",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryColor
+                            )
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (appConfig.hasDirectApk) {
+                            viewModel.downloadAndPrepareUpdateApk(context, appConfig) { apkFile ->
+                                when (val res = ApkUpdateUtils.installApkFile(context, apkFile)) {
+                                    ApkInstallLaunchResult.Launched -> {
+                                        dismissedUpdateKey = currentUpdateKey
+                                    }
+                                    ApkInstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                                        dismissedUpdateKey = currentUpdateKey
+                                        pendingInstallFile = apkFile
+                                        showUnknownSourcesDialog = true
+                                    }
+                                    is ApkInstallLaunchResult.Failed -> {
+                                        viewModel.showMessage(res.message)
+                                    }
+                                }
+                            }
+                        } else {
+                            dismissedUpdateKey = currentUpdateKey
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(appConfig.normalizedUpdateUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            }.onFailure { err ->
+                                viewModel.showMessage("Tidak dapat membuka link update: ${err.localizedMessage}")
+                            }
+                        }
+                    },
+                    enabled = apkTransferProgress == null,
+                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                    modifier = Modifier.testTag("student_update_now_button")
+                ) {
+                    Text("Update")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (appConfig.hasDirectApk && appConfig.hasValidUpdateUrl && apkTransferProgress == null) {
+                        TextButton(
+                            onClick = {
+                                dismissedUpdateKey = currentUpdateKey
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(appConfig.normalizedUpdateUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                }.onFailure { err ->
+                                    viewModel.showMessage("Tidak dapat membuka link update: ${err.localizedMessage}")
+                                }
+                            }
+                        ) {
+                            Text("Link")
+                        }
+                    }
+                    TextButton(
+                        onClick = { dismissedUpdateKey = currentUpdateKey },
+                        enabled = apkTransferProgress == null,
+                        modifier = Modifier.testTag("student_update_later_button")
+                    ) {
+                        Text("Nanti")
+                    }
+                }
+            }
+        )
+    }
+
+    if (showUnknownSourcesDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnknownSourcesDialog = false },
+            title = { Text("Izinkan Pemasangan Aplikasi") },
+            text = {
+                Text(
+                    "Aktifkan izin 'Pasang aplikasi tidak dikenal' untuk Baristama di Pengaturan agar file pembaruan bisa dipasang langsung."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { ApkUpdateUtils.openUnknownSourcesSettings(context) }) {
+                    Text("Buka Pengaturan")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { showUnknownSourcesDialog = false }) { Text("Tutup") }
+                    pendingInstallFile?.let { file ->
+                        TextButton(
+                            onClick = {
+                                when (val retry = ApkUpdateUtils.installApkFile(context, file)) {
+                                    ApkInstallLaunchResult.Launched -> showUnknownSourcesDialog = false
+                                    ApkInstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                                        viewModel.showMessage("Aktifkan izin pemasangan terlebih dahulu di Pengaturan.")
+                                    }
+                                    is ApkInstallLaunchResult.Failed -> {
+                                        showUnknownSourcesDialog = false
+                                        viewModel.showMessage(retry.message)
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("Pasang Sekarang")
+                        }
+                    }
+                }
+            }
+        )
     }
 
     if (showPreviewRoleDialog && !viewModel.isMemberPinSession) {
