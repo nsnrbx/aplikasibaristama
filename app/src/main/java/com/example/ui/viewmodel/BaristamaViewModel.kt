@@ -663,7 +663,8 @@ class BaristamaViewModel(
             ?: _cachedSnapshot.value.members)
 
         val requestedLinkedId = account.linkedMemberId.trim()
-        val linkedStillExists = requestedLinkedId.isNotBlank() && liveMembers.any { it.id == requestedLinkedId }
+        val linkedStillExists = requestedLinkedId.isNotBlank() &&
+            (liveMembers.isEmpty() || liveMembers.any { it.id == requestedLinkedId })
         val autoLinkedId = if (account.appRole == AppRole.ANGGOTA) {
             if (linkedStillExists) {
                 requestedLinkedId
@@ -1300,22 +1301,32 @@ class BaristamaViewModel(
         val appCtx = context.applicationContext
         apkTransferJob?.cancel()
         apkTransferJob = viewModelScope.launch {
+            val currentJob = coroutineContext[kotlinx.coroutines.Job]
             _apkTransferLabel.value = "Menyiapkan & memeriksa file APK..."
             _apkTransferProgress.value = 0 to 1
             try {
-                val inspectResult = ApkUpdateUtils.inspectApkUri(appCtx, uri)
+                val inspectResult = ApkUpdateUtils.inspectApkUri(appCtx, uri) { copied, total ->
+                    if (total > 0L) {
+                        val copyPct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
+                        _apkTransferLabel.value = "Membaca file APK... ($copyPct%)"
+                    } else {
+                        _apkTransferLabel.value = "Membaca file APK (${ApkUpdateUtils.formatFileSize(copied)})..."
+                    }
+                }
                 val info = inspectResult.getOrElse { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "File APK tidak valid."
                     return@launch
                 }
-                val initialChunks = ((info.fileSizeBytes + 299_999L) / 300_000L).toInt().coerceIn(1, 400)
-                _apkTransferLabel.value = "Mengunggah ${info.fileName} (${ApkUpdateUtils.formatFileSize(info.fileSizeBytes)})..."
-                _apkTransferProgress.value = 0 to initialChunks
+                _apkTransferLabel.value = "Menghubungkan & menyiapkan sesi unggah..."
+                _apkTransferProgress.value = 0 to 1
                 repository.uploadAppUpdateApk(
                     context = appCtx,
                     uri = uri,
                     inspectInfo = info,
-                    currentConfig = appConfigState.value
+                    currentConfig = appConfigState.value,
+                    onStageChange = { stageLabel ->
+                        _apkTransferLabel.value = stageLabel
+                    }
                 ) { done, total ->
                     _apkTransferProgress.value = done to total
                 }.onSuccess { updated ->
@@ -1335,12 +1346,16 @@ class BaristamaViewModel(
                         else -> root.localizedMessage ?: "Gagal mengunggah APK ke cloud."
                     }
                 }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                _feedbackMessage.value = e.localizedMessage ?: "Koneksi internet timeout saat mengunggah APK."
             } catch (_: CancellationException) {
                 _feedbackMessage.value = "Unggah file APK dibatalkan."
             } finally {
-                _apkTransferProgress.value = null
-                _apkTransferLabel.value = null
-                apkTransferJob = null
+                if (apkTransferJob == null || apkTransferJob === currentJob) {
+                    _apkTransferProgress.value = null
+                    _apkTransferLabel.value = null
+                    apkTransferJob = null
+                }
             }
         }
     }

@@ -788,10 +788,11 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                             )
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Row(
+                                                    modifier = Modifier.weight(1f),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
@@ -801,10 +802,12 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                         modifier = Modifier.testTag("toggle_staff_active_${acc.id}")
                                                     )
                                                     Text(
-                                                        text = if (acc.active) "Izinkan Login" else "Nonaktif",
+                                                        text = if (acc.active) "Aktif" else "Nonaktif",
                                                         style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = if (acc.active) StatusHadir else MaterialTheme.colorScheme.error
+                                                        color = if (acc.active) StatusHadir else MaterialTheme.colorScheme.error,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -813,6 +816,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                             accountDialogSeed = acc
                                                             showAccountDialog = true
                                                         },
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                         modifier = Modifier
                                                             .heightIn(min = 48.dp)
                                                             .testTag("members_edit_staff_${acc.id}")
@@ -824,6 +828,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                                     TextButton(
                                                         onClick = { pendingDeleteStaff = acc },
                                                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                                         modifier = Modifier
                                                             .heightIn(min = 48.dp)
                                                             .testTag("members_delete_staff_${acc.id}")

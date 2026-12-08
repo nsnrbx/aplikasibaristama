@@ -656,7 +656,7 @@ service cloud.firestore {
                                 incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 1024 && incoming().fileSizeBytes <= 130000000 &&
                                 incoming().versionCode is int && incoming().versionCode >= 1 && incoming().versionCode <= 2147483647 &&
                                 isReqStr(incoming(), 'versionName', 1, 40) &&
-                                incoming().chunkCount is int && incoming().chunkCount >= 1 && incoming().chunkCount <= 400 &&
+                                incoming().chunkCount is int && incoming().chunkCount >= 1 && incoming().chunkCount <= 900 &&
                                 isValidTimestamp(incoming().createdAt) &&
                                 isValidTimestamp(incoming().updatedAt);
         allow delete: if isValidId(userId) && isValidId(updateId) && (isOwner(userId) || isAdmin());
@@ -669,7 +669,7 @@ service cloud.firestore {
                                   incoming().keys().hasOnly(['userId', 'updateId', 'chunkIndex', 'chunkData', 'createdAt']) &&
                                   incoming().userId == userId &&
                                   incoming().updateId == updateId &&
-                                  incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex <= 399 &&
+                                  incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex <= 899 &&
                                   isReqStr(incoming(), 'chunkData', 1, 650000) &&
                                   isValidTimestamp(incoming().createdAt);
           allow delete: if isValidId(userId) && isValidId(updateId) && isValidId(chunkId) && (isOwner(userId) || isAdmin());

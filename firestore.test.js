@@ -1178,6 +1178,30 @@ test("appUpdates and APK chunks allow Admin upload/delete, student workspace rea
     unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").collection("chunks").doc("114").get()
   );
 
+  // Also allow larger chunk count up to 900 chunks (150 KB chunks)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_15").set({
+      userId: ALICE_UID,
+      updateId: "apk_15",
+      fileName: "Baristama-2.13.apk",
+      fileSizeBytes: 110000000,
+      versionCode: 15,
+      versionName: "2.13",
+      chunkCount: 740,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_15").collection("chunks").doc("739").set({
+      userId: ALICE_UID,
+      updateId: "apk_15",
+      chunkIndex: 739,
+      chunkData: "UEsDBBQAAAAIA",
+      createdAt: past,
+    })
+  );
+
   // Unauthorized users / students cannot overwrite or delete APK updates
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").delete()
@@ -1195,4 +1219,97 @@ test("appUpdates and APK chunks allow Admin upload/delete, student workspace rea
   // Admin can delete chunks & parent update doc
   await assertSucceeds(updateRef.collection("chunks").doc("114").delete());
   await assertSucceeds(updateRef.delete());
+});
+
+test("staffAccounts and memberLogins allow full Admin edit lifecycle (username, pin, role, active, linkedMemberId)", async () => {
+  const aliceDb = authorizedAdminContext().firestore();
+  const base = aliceDb.collection("users").doc(ALICE_UID);
+  const created = new Date(Date.now() - 8000);
+  const t1 = new Date(Date.now() - 4000);
+  const t2 = new Date(Date.now() - 1000);
+
+  // Create staff account without linkedMemberId
+  const staffRef = base.collection("staffAccounts").doc("st_edit_1");
+  await assertSucceeds(
+    staffRef.set({
+      userId: ALICE_UID,
+      username: "raffa01",
+      pinCode: "1234",
+      fullName: "Raffa Pratama",
+      role: "ANGGOTA",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  const oldLoginRef = aliceDb.collection("memberLogins").doc("hash_old_key");
+  await assertSucceeds(
+    oldLoginRef.set({
+      hostUserId: ALICE_UID,
+      staffId: "st_edit_1",
+      username: "raffa01",
+      fullName: "Raffa Pratama",
+      role: "ANGGOTA",
+      linkedMemberId: "",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Update same memberLogins entry (e.g. linking member and toggling active)
+  await assertSucceeds(
+    oldLoginRef.update({
+      staffId: "st_edit_1",
+      username: "raffa01",
+      fullName: "Raffa Pratama",
+      role: "ANGGOTA",
+      linkedMemberId: "mem_1",
+      active: false,
+      updatedAt: t1,
+    })
+  );
+
+  // Update staffAccount: username, pinCode, fullName, role, linkedMemberId, active
+  await assertSucceeds(
+    staffRef.update({
+      username: "raffabaru",
+      pinCode: "9876",
+      fullName: "Raffa Ahmad",
+      role: "PEMBINA",
+      linkedMemberId: "mem_1",
+      active: true,
+      updatedAt: t1,
+    })
+  );
+
+  // Unlink linkedMemberId back to empty string and change role back to ANGGOTA
+  await assertSucceeds(
+    staffRef.update({
+      username: "raffabaru",
+      pinCode: "9876",
+      fullName: "Raffa Ahmad",
+      role: "ANGGOTA",
+      linkedMemberId: "",
+      active: true,
+      updatedAt: t2,
+    })
+  );
+
+  // Delete stale memberLogin and create new login key
+  await assertSucceeds(oldLoginRef.delete());
+  await assertSucceeds(
+    aliceDb.collection("memberLogins").doc("hash_new_key").set({
+      hostUserId: ALICE_UID,
+      staffId: "st_edit_1",
+      username: "raffabaru",
+      fullName: "Raffa Ahmad",
+      role: "ANGGOTA",
+      linkedMemberId: "",
+      active: true,
+      createdAt: t2,
+      updatedAt: t2,
+    })
+  );
 });

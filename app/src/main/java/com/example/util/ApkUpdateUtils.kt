@@ -36,7 +36,7 @@ sealed interface ApkInstallLaunchResult {
 object ApkUpdateUtils {
     private const val APK_UPDATES_DIR = "apk_updates"
     private const val TEMP_INSPECT_FILE = "inspect_upload.apk"
-    const val MAX_APK_BYTES = 115L * 1024L * 1024L // 115 MB limit (<= 400 chunks x 300 KB)
+    const val MAX_APK_BYTES = 115L * 1024L * 1024L // 115 MB limit (<= 900 chunks x 150 KB)
 
     fun getUpdatesCacheDir(context: Context): File =
         File(context.cacheDir, APK_UPDATES_DIR).apply { mkdirs() }
@@ -56,7 +56,11 @@ object ApkUpdateUtils {
         }
     }
 
-    suspend fun inspectApkUri(context: Context, uri: Uri): Result<ApkInspectInfo> = withContext(Dispatchers.IO) {
+    suspend fun inspectApkUri(
+        context: Context,
+        uri: Uri,
+        onCopyProgress: ((copiedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): Result<ApkInspectInfo> = withContext(Dispatchers.IO) {
         val tempFile = File(getUpdatesCacheDir(context), TEMP_INSPECT_FILE)
         try {
             val resolver = context.contentResolver
@@ -84,6 +88,7 @@ object ApkUpdateUtils {
                 FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var total = 0L
+                    var lastReportBytes = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
@@ -93,9 +98,20 @@ object ApkUpdateUtils {
                             "Ukuran file APK melebihi batas maksimal 115 MB."
                         }
                         output.write(buffer, 0, read)
+                        if (onCopyProgress != null && total - lastReportBytes >= 512L * 1024L) {
+                            lastReportBytes = total
+                            withContext(Dispatchers.Main) {
+                                onCopyProgress(total, resolvedSize)
+                            }
+                        }
                     }
                     output.flush()
                     if (resolvedSize <= 0L) resolvedSize = total
+                    if (onCopyProgress != null) {
+                        withContext(Dispatchers.Main) {
+                            onCopyProgress(total, resolvedSize)
+                        }
+                    }
                 }
             } ?: error("Tidak dapat membaca file APK dari perangkat.")
 

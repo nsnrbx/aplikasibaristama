@@ -1627,14 +1627,14 @@ fun StaffAccountDialog(
         mutableStateOf(initial?.fullName ?: "")
     }
     var pinCode by remember(stateKey) {
-        mutableStateOf(initial?.pinCode ?: "")
+        mutableStateOf((initial?.pinCode ?: "").trim().filter { it.isLetterOrDigit() })
     }
     var roleName by remember(stateKey) {
         mutableStateOf(initial?.appRole?.name ?: AppRole.ANGGOTA.name)
     }
     var linkedMemberId by remember(stateKey) {
         val raw = initial?.linkedMemberId.orEmpty().trim()
-        val exists = raw.isNotBlank() && members.any { it.id == raw }
+        val exists = raw.isNotBlank() && (members.isEmpty() || members.any { it.id == raw })
         val autoResolved = if (exists) {
             raw
         } else if (initial != null && initial.appRole == AppRole.ANGGOTA) {
