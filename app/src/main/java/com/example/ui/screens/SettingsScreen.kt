@@ -452,13 +452,7 @@ fun SettingsScreen(
                             apkTransferProgress = apkTransferProgress,
                             apkTransferLabel = apkTransferLabel,
                             onPickApkClick = {
-                                apkFilePicker.launch(
-                                    arrayOf(
-                                        "application/vnd.android.package-archive",
-                                        "application/octet-stream",
-                                        "*/*"
-                                    )
-                                )
+                                apkFilePicker.launch(arrayOf("*/*"))
                             },
                             onCancelApkTransfer = { viewModel.cancelApkTransfer() },
                             onClearApk = { viewModel.clearUploadedUpdateApk() },

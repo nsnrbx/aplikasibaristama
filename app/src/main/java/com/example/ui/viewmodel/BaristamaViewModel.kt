@@ -1308,7 +1308,7 @@ class BaristamaViewModel(
                     _feedbackMessage.value = err.localizedMessage ?: "File APK tidak valid."
                     return@launch
                 }
-                val initialChunks = ((info.fileSizeBytes + 419_999L) / 420_000L).toInt().coerceAtLeast(1)
+                val initialChunks = ((info.fileSizeBytes + 299_999L) / 300_000L).toInt().coerceIn(1, 400)
                 _apkTransferLabel.value = "Mengunggah ${info.fileName} (${ApkUpdateUtils.formatFileSize(info.fileSizeBytes)})..."
                 _apkTransferProgress.value = 0 to initialChunks
                 repository.uploadAppUpdateApk(
@@ -1323,7 +1323,17 @@ class BaristamaViewModel(
                     updatePortalSnapshot { it.copy(appConfig = updated) }
                     _feedbackMessage.value = "File ${info.fileName} (v${info.versionName}) siap untuk diunduh siswa langsung!"
                 }.onFailure { err ->
-                    _feedbackMessage.value = err.localizedMessage ?: "Gagal mengunggah APK ke cloud."
+                    val root = generateSequence(err) { it.cause }
+                        .firstOrNull { it !is kotlinx.coroutines.CancellationException }
+                        ?: err
+                    _feedbackMessage.value = when {
+                        root is FirebaseFirestoreException && root.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                            "Izin upload APK ditolak server. Pastikan login sebagai Admin insanbarjui@gmail.com."
+                        root.message?.contains("timeout", ignoreCase = true) == true ||
+                            root is kotlinx.coroutines.TimeoutCancellationException ->
+                            "Koneksi internet terlalu lambat saat mengunggah APK. Silakan coba lagi."
+                        else -> root.localizedMessage ?: "Gagal mengunggah APK ke cloud."
+                    }
                 }
             } catch (_: CancellationException) {
                 _feedbackMessage.value = "Unggah file APK dibatalkan."

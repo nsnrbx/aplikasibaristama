@@ -2475,13 +2475,13 @@ class BaristamaRepository(
         var createdUpdateRef: com.google.firebase.firestore.DocumentReference? = null
         try {
             val uid = requireUserId()
-            val rawChunkBytes = 420_000 // divisible by 3 -> 560,000 Base64 chars (< 650,000 rule limit)
+            val rawChunkBytes = 300_000 // divisible by 3 -> 400,000 Base64 chars (< 650,000 rule limit & < 1 MiB doc limit)
             val actualSize = inspectInfo.stagedFile?.takeIf { it.exists() }?.length() ?: inspectInfo.fileSizeBytes
             val totalChunks = ((actualSize + rawChunkBytes - 1L) / rawChunkBytes)
                 .toInt()
                 .coerceAtLeast(1)
-            require(totalChunks <= 249) {
-                "Ukuran APK terlalu besar (maksimal sekitar 100 MB)."
+            require(totalChunks <= 400) {
+                "Ukuran APK terlalu besar (maksimal sekitar 115 MB)."
             }
 
             val updateId = "apk_${inspectInfo.versionCode}_${System.currentTimeMillis()}"
@@ -2494,17 +2494,31 @@ class BaristamaRepository(
                 "updateId" to updateId,
                 "fileName" to inspectInfo.fileName.take(120),
                 "fileSizeBytes" to actualSize,
-                "versionCode" to inspectInfo.versionCode,
+                "versionCode" to inspectInfo.versionCode.coerceIn(1L, 2_147_483_647L),
                 "versionName" to inspectInfo.versionName.take(40),
                 "chunkCount" to totalChunks,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            withTimeout(25_000L) {
-                updateRef.set(parentPayload).await()
+            var parentAttempt = 0
+            while (true) {
+                try {
+                    withTimeout(45_000L) {
+                        updateRef.set(parentPayload).await()
+                    }
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val isPermission = e is FirebaseFirestoreException &&
+                        e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                    if (isPermission || parentAttempt >= 2) throw e
+                    parentAttempt++
+                    kotlinx.coroutines.delay(900L * parentAttempt)
+                }
             }
 
-            var uploadedCount = 0
+            val uploadedCounter = java.util.concurrent.atomic.AtomicInteger(0)
             withContext(Dispatchers.IO) {
                 val staged = inspectInfo.stagedFile?.takeIf { it.exists() && it.length() > 0L }
                 val stream = staged?.inputStream()
@@ -2513,47 +2527,78 @@ class BaristamaRepository(
                 stream.use { input ->
                     val buffer = ByteArray(rawChunkBytes)
                     var chunkIdx = 0
+                    val batchParallel = 3
                     while (true) {
                         coroutineContext[kotlinx.coroutines.Job]?.let {
                             if (!it.isActive) throw CancellationException("Upload cancelled")
                         }
-                        var filled = 0
-                        while (filled < rawChunkBytes) {
-                            val n = input.read(buffer, filled, rawChunkBytes - filled)
-                            if (n <= 0) break
-                            filled += n
+                        val chunkGroup = mutableListOf<Pair<Int, String>>()
+                        while (chunkGroup.size < batchParallel) {
+                            var filled = 0
+                            while (filled < rawChunkBytes) {
+                                val n = input.read(buffer, filled, rawChunkBytes - filled)
+                                if (n <= 0) break
+                                filled += n
+                            }
+                            if (filled <= 0) break
+                            val b64 = Base64.encodeToString(buffer, 0, filled, Base64.NO_WRAP)
+                            chunkGroup.add(chunkIdx to b64)
+                            chunkIdx++
                         }
-                        if (filled <= 0) break
-                        val b64 = Base64.encodeToString(buffer, 0, filled, Base64.NO_WRAP)
-                        val chunkPayload = mapOf(
-                            "userId" to uid,
-                            "updateId" to updateId,
-                            "chunkIndex" to chunkIdx,
-                            "chunkData" to b64,
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
-                        withTimeout(30_000L) {
-                            updateRef.collection("chunks")
-                                .document(chunkIdx.toString())
-                                .set(chunkPayload)
-                                .await()
-                        }
-                        chunkIdx++
-                        uploadedCount++
-                        withContext(Dispatchers.Main) {
-                            onProgress(uploadedCount.coerceAtMost(totalChunks), totalChunks)
+                        if (chunkGroup.isEmpty()) break
+
+                        coroutineScope {
+                            chunkGroup.map { (idx, b64) ->
+                                async {
+                                    val chunkPayload = mapOf(
+                                        "userId" to uid,
+                                        "updateId" to updateId,
+                                        "chunkIndex" to idx,
+                                        "chunkData" to b64,
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                    var attempt = 0
+                                    while (true) {
+                                        try {
+                                            withTimeout(45_000L) {
+                                                updateRef.collection("chunks")
+                                                    .document(idx.toString())
+                                                    .set(chunkPayload)
+                                                    .await()
+                                            }
+                                            break
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            val isPermission = e is FirebaseFirestoreException &&
+                                                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                                            if (isPermission || attempt >= 2) throw e
+                                            attempt++
+                                            kotlinx.coroutines.delay(800L * attempt)
+                                        }
+                                    }
+                                    val doneNow = uploadedCounter.incrementAndGet().coerceAtMost(totalChunks)
+                                    withContext(Dispatchers.Main) {
+                                        onProgress(doneNow, totalChunks)
+                                    }
+                                }
+                            }.awaitAll()
                         }
                     }
                 }
             }
 
+            val uploadedCount = uploadedCounter.get().coerceAtLeast(1)
             val updatedConfig = currentConfig.copy(
                 id = "main",
-                latestAppVersionCode = maxOf(inspectInfo.versionCode, currentConfig.latestAppVersionCode),
+                latestAppVersionCode = maxOf(
+                    inspectInfo.versionCode.coerceIn(1L, 2_147_483_647L),
+                    currentConfig.latestAppVersionCode
+                ),
                 latestAppVersionName = inspectInfo.versionName,
                 appApkFileName = inspectInfo.fileName,
                 appApkFileSizeBytes = actualSize,
-                appApkChunkCount = uploadedCount.toLong().coerceAtLeast(1L),
+                appApkChunkCount = uploadedCount.toLong(),
                 appApkUpdateId = updateId
             )
             saveAppConfig(updatedConfig).getOrThrow()

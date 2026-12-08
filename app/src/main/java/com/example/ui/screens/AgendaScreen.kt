@@ -514,13 +514,17 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                             }
                         }
 
-            if (selectedDay != null) {
-                item {
-                    FadeInBlock(delayMillis = 90) {
-                        SectionHeader(
-                            title = "Agenda $selectedDay $monthFullLabel",
-                            subtitle = "${filtered.size} kegiatan ditemukan",
-                            trailing = {
+            item {
+                FadeInBlock(delayMillis = 90) {
+                    SectionHeader(
+                        title = if (selectedDay != null) {
+                            "Agenda $selectedDay $monthFullLabel"
+                        } else {
+                            "Agenda Kegiatan"
+                        },
+                        subtitle = "${filtered.size} kegiatan tersedia",
+                        trailing = if (selectedDay != null) {
+                            {
                                 TextButton(
                                     onClick = { selectedDay = null },
                                     modifier = Modifier.heightIn(min = 48.dp)
@@ -528,8 +532,8 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                                     Text("Semua Tanggal")
                                 }
                             }
-                        )
-                    }
+                        } else null
+                    )
                 }
             }
 

@@ -314,19 +314,6 @@ service cloud.firestore {
              isReqStr(data, 'appName', 1, 60) &&
              isReqStr(data, 'appSubtitle', 1, 100) &&
              isReqStr(data, 'schoolName', 1, 120) &&
-             isReqStr(data, 'gudepNumber', 1, 60) &&
-             isReqStr(data, 'kwarranName', 1, 80) &&
-             isReqStr(data, 'reguPutraName', 1, 80) &&
-             isReqStr(data, 'reguPutriName', 1, 80) &&
-             isReqStr(data, 'tagline', 1, 140) &&
-             isOptStr(data, 'heroBannerNote', 300) &&
-             isOptStr(data, 'customLogoUri', 350000) &&
-             isOptStr(data, 'customHeroBannerUri', 350000) &&
-             isOptStr(data, 'customLearningImageUri', 350000) &&
-             isOptStr(data, 'customQuizImageUri', 350000) &&
-             isOptStr(data, 'customAgendaImageUri', 350000) &&
-             isOptStr(data, 'customAchievementsImageUri', 350000) &&
-             isOptStr(data, 'customGalleryFallbackUri', 350000) &&
              (data.themeColorKey in ['MERAH', 'COKLAT', 'BIRU', 'HIJAU', 'UNGU']) &&
              (data.themeMode in ['SYSTEM', 'LIGHT', 'DARK']) &&
              data.studentAllowLearning is bool &&
@@ -336,17 +323,12 @@ service cloud.firestore {
              data.studentAllowAchievements is bool &&
              data.studentAllowGallery is bool &&
              data.studentAllowQrCard is bool &&
-             isOptStringList(data, 'learningCategories', 20, 100) &&
-             isOptStringList(data, 'quizCategories', 20, 100) &&
-             isOptStringList(data, 'agendaCategories', 20, 80) &&
-             isOptStringList(data, 'inventoryCategories', 20, 100) &&
-             isOptIntList(data, 'quizQuestionCounts', 10, 1, 100) &&
              isOptStr(data, 'appUpdateUrl', 500) &&
-             (!('latestAppVersionCode' in data) || (data.latestAppVersionCode is int && data.latestAppVersionCode >= 1 && data.latestAppVersionCode <= 1000000)) &&
+             (!('latestAppVersionCode' in data) || (data.latestAppVersionCode is int && data.latestAppVersionCode >= 1 && data.latestAppVersionCode <= 2147483647)) &&
              isOptStr(data, 'latestAppVersionName', 40) &&
              isOptStr(data, 'appApkFileName', 120) &&
-             (!('appApkFileSizeBytes' in data) || (data.appApkFileSizeBytes is int && data.appApkFileSizeBytes >= 0 && data.appApkFileSizeBytes <= 120000000)) &&
-             (!('appApkChunkCount' in data) || (data.appApkChunkCount is int && data.appApkChunkCount >= 0 && data.appApkChunkCount <= 250)) &&
+             (!('appApkFileSizeBytes' in data) || (data.appApkFileSizeBytes is int && data.appApkFileSizeBytes >= 0 && data.appApkFileSizeBytes <= 130000000)) &&
+             (!('appApkChunkCount' in data) || (data.appApkChunkCount is int && data.appApkChunkCount >= 0 && data.appApkChunkCount <= 400)) &&
              isOptStr(data, 'appApkUpdateId', 80) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -654,10 +636,11 @@ service cloud.firestore {
                          incoming().keys().hasAll(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'learningCategories', 'quizCategories', 'agendaCategories', 'inventoryCategories', 'quizQuestionCounts', 'appUpdateUrl', 'latestAppVersionCode', 'latestAppVersionName', 'appApkFileName', 'appApkFileSizeBytes', 'appApkChunkCount', 'appApkUpdateId', 'createdAt', 'updatedAt']) &&
                          isValidAppConfig(incoming(), userId);
-        allow update: if isValidId(userId) && isValidId(configId) && isValidAppConfig(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
+        allow update: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'learningCategories', 'quizCategories', 'agendaCategories', 'inventoryCategories', 'quizQuestionCounts', 'appUpdateUrl', 'latestAppVersionCode', 'latestAppVersionName', 'appApkFileName', 'appApkFileSizeBytes', 'appApkChunkCount', 'appApkUpdateId', 'updatedAt']);
+                         incoming().keys().hasOnly(['userId', 'appName', 'appSubtitle', 'schoolName', 'gudepNumber', 'kwarranName', 'reguPutraName', 'reguPutriName', 'tagline', 'heroBannerNote', 'customLogoUri', 'customHeroBannerUri', 'customLearningImageUri', 'customQuizImageUri', 'customAgendaImageUri', 'customAchievementsImageUri', 'customGalleryFallbackUri', 'themeColorKey', 'themeMode', 'studentAllowLearning', 'studentAllowQuiz', 'studentAllowAgenda', 'studentAllowAssessment', 'studentAllowAchievements', 'studentAllowGallery', 'studentAllowQrCard', 'learningCategories', 'quizCategories', 'agendaCategories', 'inventoryCategories', 'quizQuestionCounts', 'appUpdateUrl', 'latestAppVersionCode', 'latestAppVersionName', 'appApkFileName', 'appApkFileSizeBytes', 'appApkChunkCount', 'appApkUpdateId', 'createdAt', 'updatedAt']) &&
+                         isValidAppConfig(incoming(), userId);
         allow delete: if isValidId(userId) && isValidId(configId) && (isOwner(userId) || isAdmin());
       }
 
@@ -670,10 +653,10 @@ service cloud.firestore {
                                 incoming().userId == userId &&
                                 incoming().updateId == updateId &&
                                 isReqStr(incoming(), 'fileName', 1, 120) &&
-                                incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 1024 && incoming().fileSizeBytes <= 120000000 &&
-                                incoming().versionCode is int && incoming().versionCode >= 1 && incoming().versionCode <= 1000000 &&
+                                incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 1024 && incoming().fileSizeBytes <= 130000000 &&
+                                incoming().versionCode is int && incoming().versionCode >= 1 && incoming().versionCode <= 2147483647 &&
                                 isReqStr(incoming(), 'versionName', 1, 40) &&
-                                incoming().chunkCount is int && incoming().chunkCount >= 1 && incoming().chunkCount <= 250 &&
+                                incoming().chunkCount is int && incoming().chunkCount >= 1 && incoming().chunkCount <= 400 &&
                                 isValidTimestamp(incoming().createdAt) &&
                                 isValidTimestamp(incoming().updatedAt);
         allow delete: if isValidId(userId) && isValidId(updateId) && (isOwner(userId) || isAdmin());
@@ -686,7 +669,7 @@ service cloud.firestore {
                                   incoming().keys().hasOnly(['userId', 'updateId', 'chunkIndex', 'chunkData', 'createdAt']) &&
                                   incoming().userId == userId &&
                                   incoming().updateId == updateId &&
-                                  incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex <= 249 &&
+                                  incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex <= 399 &&
                                   isReqStr(incoming(), 'chunkData', 1, 650000) &&
                                   isValidTimestamp(incoming().createdAt);
           allow delete: if isValidId(userId) && isValidId(updateId) && isValidId(chunkId) && (isOwner(userId) || isAdmin());

@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,12 +24,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -36,12 +41,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.data.model.AppRole
 import com.example.ui.components.BaristamaEmblem
 import com.example.ui.components.FadeInBlock
 import com.example.ui.theme.LocalBaristamaConfig
@@ -77,16 +87,40 @@ import java.io.File
 @Composable
 fun AboutAppScreen(viewModel: BaristamaViewModel) {
     val context = LocalContext.current
+    val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
     val appConfig by viewModel.appConfigState.collectAsStateWithLifecycle()
     val apkTransferProgress by viewModel.apkTransferProgress.collectAsStateWithLifecycle()
     val apkTransferLabel by viewModel.apkTransferLabel.collectAsStateWithLifecycle()
     val fallbackConfig = LocalBaristamaConfig.current
     val resolvedConfig = if (appConfig.appName.isNotBlank()) appConfig else fallbackConfig
+    val isAdminOwner = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
     val primaryColor = MaterialTheme.colorScheme.primary
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
 
     var pendingInstallFile by remember { mutableStateOf<File?>(null) }
     var showUnknownSourcesDialog by remember { mutableStateOf(false) }
+
+    val apkFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.uploadAppUpdateApk(context, uri)
+        }
+    }
+
+    var adminUpdateUrl by remember(resolvedConfig.appUpdateUrl) { mutableStateOf(resolvedConfig.appUpdateUrl) }
+    var adminLatestVersionName by remember(resolvedConfig.latestAppVersionName) {
+        mutableStateOf(resolvedConfig.latestAppVersionName.ifBlank { BuildConfig.VERSION_NAME })
+    }
+    var adminNotifyUpdate by remember(
+        resolvedConfig.latestAppVersionCode,
+        resolvedConfig.latestAppVersionName,
+        resolvedConfig.appUpdateUrl,
+        resolvedConfig.appApkUpdateId
+    ) {
+        mutableStateOf(
+            resolvedConfig.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) ||
+                resolvedConfig.hasDirectApk
+        )
+    }
 
     val hasUpdateAvailable = resolvedConfig.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
     val canDirectApkUpdate = resolvedConfig.hasDirectApk
@@ -299,6 +333,296 @@ fun AboutAppScreen(viewModel: BaristamaViewModel) {
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                    }
+                }
+            }
+
+            if (isAdminOwner) {
+                item {
+                    FadeInBlock(delayMillis = 100) {
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                            border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("about_admin_apk_manage_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        color = primaryContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.size(42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Rounded.SystemUpdate,
+                                                contentDescription = null,
+                                                tint = primaryColor,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Kelola Update Aplikasi (Admin)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Sisipkan file .apk langsung di sini agar siswa dapat memperbarui aplikasi tanpa perlu link Google Drive.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                HorizontalDivider()
+
+                                Surface(
+                                    color = if (resolvedConfig.hasDirectApk) {
+                                        primaryContainer.copy(alpha = 0.42f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (resolvedConfig.hasDirectApk) primaryColor.copy(alpha = 0.4f)
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (resolvedConfig.hasDirectApk) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "APK Tersedia: ${resolvedConfig.appApkFileName.ifBlank { "Baristama.apk" }}",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = primaryColor
+                                                    )
+                                                    Text(
+                                                        text = "Versi v${resolvedConfig.latestAppVersionName.ifBlank { resolvedConfig.latestAppVersionCode.toString() }} • ${ApkUpdateUtils.formatFileSize(resolvedConfig.appApkFileSizeBytes)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Icon(
+                                                    Icons.Rounded.CheckCircle,
+                                                    contentDescription = "APK siap",
+                                                    tint = primaryColor
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "Belum ada file .apk yang disisipkan. Ketuk tombol di bawah untuk memilih file .apk dari penyimpanan HP.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        if (apkTransferProgress != null) {
+                                            val (done, total) = apkTransferProgress!!
+                                            val isPreparing = total <= 1 && done == 0
+                                            val frac = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                            val pct = (frac * 100f).toInt().coerceIn(0, 100)
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = apkTransferLabel ?: "Mengunggah APK...",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = primaryColor
+                                                        )
+                                                        if (!isPreparing) {
+                                                            Text(
+                                                                text = "$pct% ($done/$total bagian)",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                    IconButton(
+                                                        onClick = { viewModel.cancelApkTransfer() },
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .testTag("about_admin_cancel_apk_x_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Close,
+                                                            contentDescription = "Batalkan unggah APK",
+                                                            tint = MaterialTheme.colorScheme.error
+                                                        )
+                                                    }
+                                                }
+                                                if (isPreparing) {
+                                                    LinearProgressIndicator(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(6.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                    )
+                                                } else {
+                                                    LinearProgressIndicator(
+                                                        progress = { frac },
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(6.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (apkTransferProgress != null) {
+                                                OutlinedButton(
+                                                    onClick = { viewModel.cancelApkTransfer() },
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("about_admin_cancel_apk_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Batalkan Upload APK", fontWeight = FontWeight.Bold)
+                                                }
+                                            } else {
+                                                FilledTonalButton(
+                                                    onClick = { apkFilePicker.launch(arrayOf("*/*")) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("about_admin_upload_apk_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(if (resolvedConfig.hasDirectApk) "Ganti File .apk" else "Sisipkan File .apk")
+                                                }
+                                                if (resolvedConfig.hasDirectApk) {
+                                                    OutlinedButton(
+                                                        onClick = { viewModel.clearUploadedUpdateApk() },
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("about_admin_clear_apk_button")
+                                                    ) {
+                                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus APK", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("Hapus")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = adminUpdateUrl,
+                                    onValueChange = { adminUpdateUrl = it },
+                                    label = { Text("Link Google Drive (Opsional)") },
+                                    placeholder = { Text("https://drive.google.com/...") },
+                                    trailingIcon = {
+                                        if (adminUpdateUrl.isNotBlank()) {
+                                            IconButton(onClick = { adminUpdateUrl = "" }) {
+                                                Icon(Icons.Rounded.Clear, contentDescription = "Hapus link")
+                                            }
+                                        }
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("about_admin_update_url_input")
+                                )
+
+                                OutlinedTextField(
+                                    value = adminLatestVersionName,
+                                    onValueChange = { newVal ->
+                                        adminLatestVersionName = newVal
+                                        if (newVal.trim().isNotBlank() && newVal.trim() != BuildConfig.VERSION_NAME.trim()) {
+                                            adminNotifyUpdate = true
+                                        }
+                                    },
+                                    label = { Text("Versi Terbaru untuk Siswa") },
+                                    placeholder = { Text(BuildConfig.VERSION_NAME) },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("about_admin_latest_version_input")
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Munculkan notifikasi update ke siswa",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = adminNotifyUpdate,
+                                        onCheckedChange = { adminNotifyUpdate = it }
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val targetVersionCode = if (adminNotifyUpdate) {
+                                            maxOf(resolvedConfig.latestAppVersionCode, BuildConfig.VERSION_CODE.toLong() + 1L)
+                                        } else {
+                                            BuildConfig.VERSION_CODE.toLong().coerceAtLeast(1L)
+                                        }
+                                        val targetVersionName = adminLatestVersionName.trim()
+                                            .ifBlank { BuildConfig.VERSION_NAME }
+                                        viewModel.saveAppConfig(
+                                            resolvedConfig.copy(
+                                                appUpdateUrl = adminUpdateUrl.trim(),
+                                                latestAppVersionCode = targetVersionCode,
+                                                latestAppVersionName = targetVersionName
+                                            )
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("about_admin_save_update_button")
+                                ) {
+                                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Simpan Pengaturan Update", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }

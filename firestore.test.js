@@ -1076,22 +1076,97 @@ test("appUpdates and APK chunks allow Admin upload/delete, student workspace rea
       userId: ALICE_UID,
       updateId: "apk_14",
       fileName: "Baristama-2.12.apk",
-      fileSizeBytes: 32000000,
-      versionCode: 14,
+      fileSizeBytes: 34000000,
+      versionCode: 20261207,
       versionName: "2.12",
-      chunkCount: 72,
+      chunkCount: 115,
       createdAt: past,
       updatedAt: past,
     })
   );
 
   await assertSucceeds(
-    updateRef.collection("chunks").doc("0").set({
+    updateRef.collection("chunks").doc("114").set({
       userId: ALICE_UID,
       updateId: "apk_14",
-      chunkIndex: 0,
+      chunkIndex: 114,
       chunkData: "UEsDBBQAAAAIA",
       createdAt: past,
+    })
+  );
+
+  // Admin can update appConfig/main with newly uploaded APK fields
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("appConfig").doc("main").set({
+      userId: ALICE_UID,
+      appName: "Baristama",
+      appSubtitle: "Scout Management System",
+      schoolName: "SDN Kencana Indah 02",
+      gudepNumber: "22.119-22.120",
+      kwarranName: "Rancaekek",
+      reguPutraName: "Meong Congkok",
+      reguPutriName: "Bougenville",
+      tagline: "Aktif, Kreatif, Berkarakter.",
+      themeColorKey: "MERAH",
+      themeMode: "SYSTEM",
+      studentAllowLearning: true,
+      studentAllowQuiz: true,
+      studentAllowAgenda: true,
+      studentAllowAssessment: true,
+      studentAllowAchievements: true,
+      studentAllowGallery: true,
+      studentAllowQrCard: true,
+      latestAppVersionCode: 14,
+      latestAppVersionName: "2.12",
+      appApkFileName: "",
+      appApkFileSizeBytes: 0,
+      appApkChunkCount: 0,
+      appApkUpdateId: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("appConfig").doc("main").update({
+      appName: "Baristama",
+      appSubtitle: "Scout Management System",
+      schoolName: "SDN Kencana Indah 02",
+      gudepNumber: "22.119-22.120",
+      kwarranName: "Rancaekek",
+      reguPutraName: "Meong Congkok",
+      reguPutriName: "Bougenville",
+      tagline: "Aktif, Kreatif, Berkarakter.",
+      heroBannerNote: "",
+      customLogoUri: "",
+      customHeroBannerUri: "",
+      customLearningImageUri: "",
+      customQuizImageUri: "",
+      customAgendaImageUri: "",
+      customAchievementsImageUri: "",
+      customGalleryFallbackUri: "",
+      themeColorKey: "MERAH",
+      themeMode: "SYSTEM",
+      studentAllowLearning: true,
+      studentAllowQuiz: true,
+      studentAllowAgenda: true,
+      studentAllowAssessment: true,
+      studentAllowAchievements: true,
+      studentAllowGallery: true,
+      studentAllowQrCard: true,
+      learningCategories: ["A. Pengetahuan Kepramukaan"],
+      quizCategories: ["Pengetahuan kepramukaan"],
+      agendaCategories: ["Latihan rutin"],
+      inventoryCategories: ["Perlengkapan perkemahan"],
+      quizQuestionCounts: [5, 8, 12],
+      appUpdateUrl: "",
+      latestAppVersionCode: 20261207,
+      latestAppVersionName: "2.12",
+      appApkFileName: "Baristama-2.12.apk",
+      appApkFileSizeBytes: 34000000,
+      appApkChunkCount: 115,
+      appApkUpdateId: "apk_14",
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 
@@ -1100,7 +1175,7 @@ test("appUpdates and APK chunks allow Admin upload/delete, student workspace rea
     unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").get()
   );
   await assertSucceeds(
-    unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").collection("chunks").doc("0").get()
+    unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").collection("chunks").doc("114").get()
   );
 
   // Unauthorized users / students cannot overwrite or delete APK updates
@@ -1118,6 +1193,6 @@ test("appUpdates and APK chunks allow Admin upload/delete, student workspace rea
   );
 
   // Admin can delete chunks & parent update doc
-  await assertSucceeds(updateRef.collection("chunks").doc("0").delete());
+  await assertSucceeds(updateRef.collection("chunks").doc("114").delete());
   await assertSucceeds(updateRef.delete());
 });

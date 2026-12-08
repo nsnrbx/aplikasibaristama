@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,6 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.zip.ZipFile
 
 data class ApkInspectInfo(
     val fileName: String,
@@ -34,7 +36,7 @@ sealed interface ApkInstallLaunchResult {
 object ApkUpdateUtils {
     private const val APK_UPDATES_DIR = "apk_updates"
     private const val TEMP_INSPECT_FILE = "inspect_upload.apk"
-    const val MAX_APK_BYTES = 100L * 1024L * 1024L // 100 MB limit (249 chunks x 420 KB)
+    const val MAX_APK_BYTES = 115L * 1024L * 1024L // 115 MB limit (<= 400 chunks x 300 KB)
 
     fun getUpdatesCacheDir(context: Context): File =
         File(context.cacheDir, APK_UPDATES_DIR).apply { mkdirs() }
@@ -88,7 +90,7 @@ object ApkUpdateUtils {
                         if (read <= 0) break
                         total += read
                         require(total <= MAX_APK_BYTES) {
-                            "Ukuran file APK melebihi batas maksimal 100 MB."
+                            "Ukuran file APK melebihi batas maksimal 115 MB."
                         }
                         output.write(buffer, 0, read)
                     }
@@ -103,18 +105,37 @@ object ApkUpdateUtils {
             require(resolvedSize > 1024L) { "File APK tidak valid atau terlalu kecil." }
 
             val pm = context.packageManager
-            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getPackageArchiveInfo(
-                    tempFile.absolutePath,
-                    android.content.pm.PackageManager.PackageInfoFlags.of(0L)
-                )
+            val pkgInfo = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageArchiveInfo(
+                        tempFile.absolutePath,
+                        android.content.pm.PackageManager.PackageInfoFlags.of(0L)
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(tempFile.absolutePath, 0)
+                }
+            }.getOrNull()
+
+            val hasAndroidManifestInZip = if (pkgInfo != null && !pkgInfo.packageName.isNullOrBlank()) {
+                true
             } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageArchiveInfo(tempFile.absolutePath, 0)
+                runCatching {
+                    ZipFile(tempFile).use { zip ->
+                        zip.getEntry("AndroidManifest.xml") != null
+                    }
+                }.getOrDefault(false)
             }
 
-            val pkgName = pkgInfo?.packageName.orEmpty()
-            require(pkgInfo != null && pkgName.isNotBlank()) {
+            val looksLikeApk = hasAndroidManifestInZip || resolvedName.lowercase(Locale.US).endsWith(".apk")
+            val isZipHeader = runCatching {
+                tempFile.inputStream().use { s ->
+                    val hdr = ByteArray(4)
+                    s.read(hdr) == 4 && hdr[0] == 0x50.toByte() && hdr[1] == 0x4B.toByte()
+                }
+            }.getOrDefault(false)
+
+            require((pkgInfo != null && !pkgInfo.packageName.isNullOrBlank()) || (hasAndroidManifestInZip && isZipHeader && looksLikeApk)) {
                 "File yang dipilih bukan paket installer Android (.apk) yang valid."
             }
 
@@ -122,8 +143,14 @@ object ApkUpdateUtils {
                 resolvedName = "$resolvedName.apk"
             }
 
-            val vCode = PackageInfoCompat.getLongVersionCode(pkgInfo).coerceAtLeast(1L)
-            val vName = pkgInfo.versionName?.trim().orEmpty().ifBlank { "v$vCode" }
+            val pkgName = pkgInfo?.packageName?.takeIf { it.isNotBlank() } ?: context.packageName
+            val vCode = if (pkgInfo != null) {
+                PackageInfoCompat.getLongVersionCode(pkgInfo).coerceAtLeast(1L)
+            } else {
+                (BuildConfig.VERSION_CODE.toLong() + 1L).coerceAtLeast(1L)
+            }
+            val vName = pkgInfo?.versionName?.trim().orEmpty()
+                .ifBlank { BuildConfig.VERSION_NAME.ifBlank { "v$vCode" } }
 
             Result.success(
                 ApkInspectInfo(
