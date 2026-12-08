@@ -667,32 +667,27 @@ fun DeleteConfirmDialog(
 fun FadeInBlock(
     modifier: Modifier = Modifier,
     delayMillis: Int = 0,
-    durationMillis: Int = 240,
-    offsetYDp: Dp = 6.dp,
+    durationMillis: Int = 540,
+    offsetYDp: Dp = 14.dp,
     content: @Composable () -> Unit
 ) {
-    val alpha = androidx.compose.runtime.remember { Animatable(0f) }
+    val progress = androidx.compose.runtime.remember { Animatable(0f) }
     val offsetPx = with(LocalDensity.current) { offsetYDp.toPx() }
-    val translation = androidx.compose.runtime.remember { Animatable(offsetPx) }
     LaunchedEffect(Unit) {
         if (delayMillis > 0) delay(delayMillis.toLong())
-        launch {
-            alpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = durationMillis, easing = FastOutSlowInEasing)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = durationMillis,
+                easing = androidx.compose.animation.core.CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
             )
-        }
-        launch {
-            translation.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = durationMillis, easing = FastOutSlowInEasing)
-            )
-        }
+        )
     }
     Box(
         modifier = modifier.graphicsLayer {
-            this.alpha = alpha.value
-            this.translationY = translation.value
+            val p = progress.value
+            this.alpha = p
+            this.translationY = offsetPx * (1f - p)
         }
     ) {
         content()

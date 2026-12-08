@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -211,6 +212,12 @@ fun SettingsScreen(
             )
                 .onSuccess { viewModel.showMessage("PDF Username & PIN siswa berhasil disimpan!") }
                 .onFailure { e -> viewModel.showMessage("Gagal ekspor PDF PIN: ${e.localizedMessage}") }
+        }
+    }
+
+    val apkFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.uploadAppUpdateApk(context, uri)
         }
     }
 
@@ -429,7 +436,7 @@ fun SettingsScreen(
         AnimatedContent(
             targetState = if (isAdminOwner) adminTabIndex else -1,
             transitionSpec = {
-                fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+                fadeIn(tween(480)) togetherWith fadeOut(tween(220))
             },
             label = "settings_subtab_fade"
         ) { currentTab ->
@@ -446,7 +453,16 @@ fun SettingsScreen(
                             current = appConfig,
                             apkTransferProgress = apkTransferProgress,
                             apkTransferLabel = apkTransferLabel,
-                            onUploadApkUri = { uri -> viewModel.uploadAppUpdateApk(context, uri) },
+                            onPickApkClick = {
+                                apkFilePicker.launch(
+                                    arrayOf(
+                                        "application/vnd.android.package-archive",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            onCancelApkTransfer = { viewModel.cancelApkTransfer() },
                             onClearApk = { viewModel.clearUploadedUpdateApk() },
                             onSave = { updated -> viewModel.saveAppConfig(updated) },
                             onRequestResetDefault = { showResetConfigConfirm = true }
@@ -920,7 +936,8 @@ private fun AppCustomizerPanel(
     current: BaristamaAppConfig,
     apkTransferProgress: Pair<Int, Int>?,
     apkTransferLabel: String?,
-    onUploadApkUri: (Uri) -> Unit,
+    onPickApkClick: () -> Unit,
+    onCancelApkTransfer: () -> Unit,
     onClearApk: () -> Unit,
     onSave: (BaristamaAppConfig) -> Unit,
     onRequestResetDefault: () -> Unit
@@ -1001,12 +1018,6 @@ private fun AppCustomizerPanel(
         val slot = activeImageSlotKey
         if (uri != null && slot != null) {
             pendingSlotCrop = slot to uri.toString()
-        }
-    }
-
-    val apkFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            onUploadApkUri(uri)
         }
     }
 
@@ -1365,21 +1376,59 @@ private fun AppCustomizerPanel(
 
                             if (apkTransferProgress != null) {
                                 val (done, total) = apkTransferProgress
+                                val isPreparing = total <= 1 && done == 0
                                 val frac = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = apkTransferLabel ?: "Mengunggah APK ($done/$total)...",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = primaryColor
-                                    )
-                                    LinearProgressIndicator(
-                                        progress = { frac },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(RoundedCornerShape(4.dp))
-                                    )
+                                val pct = (frac * 100f).toInt().coerceIn(0, 100)
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = apkTransferLabel ?: "Mengunggah APK...",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = primaryColor
+                                            )
+                                            if (!isPreparing) {
+                                                Text(
+                                                    text = "$pct% ($done/$total bagian)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = onCancelApkTransfer,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("admin_cancel_apk_x_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Batalkan unggah APK",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                    if (isPreparing) {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            progress = { frac },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                        )
+                                    }
                                 }
                             }
 
@@ -1387,36 +1436,43 @@ private fun AppCustomizerPanel(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        apkFilePicker.launch(
-                                            arrayOf(
-                                                "application/vnd.android.package-archive",
-                                                "application/octet-stream",
-                                                "*/*"
-                                            )
-                                        )
-                                    },
-                                    enabled = apkTransferProgress == null,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("admin_upload_apk_button")
-                                ) {
-                                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (current.hasDirectApk) "Ganti File .apk" else "Sisipkan File .apk")
-                                }
-                                if (current.hasDirectApk && apkTransferProgress == null) {
+                                if (apkTransferProgress != null) {
                                     OutlinedButton(
-                                        onClick = onClearApk,
+                                        onClick = onCancelApkTransfer,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
                                         modifier = Modifier
+                                            .fillMaxWidth()
                                             .heightIn(min = 48.dp)
-                                            .testTag("admin_clear_apk_button")
+                                            .testTag("admin_cancel_apk_button")
                                     ) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Hapus file APK", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Hapus")
+                                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Batalkan Upload APK", fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    FilledTonalButton(
+                                        onClick = onPickApkClick,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("admin_upload_apk_button")
+                                    ) {
+                                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (current.hasDirectApk) "Ganti File .apk" else "Sisipkan File .apk")
+                                    }
+                                    if (current.hasDirectApk) {
+                                        OutlinedButton(
+                                            onClick = onClearApk,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("admin_clear_apk_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Hapus file APK", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Hapus")
+                                        }
                                     }
                                 }
                             }

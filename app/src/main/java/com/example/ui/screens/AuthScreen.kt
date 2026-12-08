@@ -392,15 +392,15 @@ fun AuthScreen(
                     AnimatedContent(
                         targetState = isAdminPortal,
                         transitionSpec = {
-                            (fadeIn(tween(260)) +
+                            (fadeIn(tween(440)) +
                                 scaleIn(
                                     initialScale = 0.96f,
                                     animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
                                 ) +
-                                slideInVertically(tween(260)) { it / 16 }).togetherWith(
-                                fadeOut(tween(180)) +
-                                    scaleOut(targetScale = 0.98f, animationSpec = tween(180)) +
-                                    slideOutVertically(tween(180)) { -it / 20 }
+                                slideInVertically(tween(440)) { it / 16 }).togetherWith(
+                                fadeOut(tween(200)) +
+                                    scaleOut(targetScale = 0.98f, animationSpec = tween(200)) +
+                                    slideOutVertically(tween(200)) { -it / 20 }
                             )
                         },
                         label = "auth_portal_mode"

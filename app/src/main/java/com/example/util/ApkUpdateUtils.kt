@@ -9,6 +9,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -19,7 +21,8 @@ data class ApkInspectInfo(
     val fileSizeBytes: Long,
     val versionCode: Long,
     val versionName: String,
-    val packageName: String
+    val packageName: String,
+    val stagedFile: File? = null
 )
 
 sealed interface ApkInstallLaunchResult {
@@ -31,7 +34,7 @@ sealed interface ApkInstallLaunchResult {
 object ApkUpdateUtils {
     private const val APK_UPDATES_DIR = "apk_updates"
     private const val TEMP_INSPECT_FILE = "inspect_upload.apk"
-    const val MAX_APK_BYTES = 90L * 1024L * 1024L // 90 MB limit (~200 chunks of 450 KB)
+    const val MAX_APK_BYTES = 100L * 1024L * 1024L // 100 MB limit (249 chunks x 420 KB)
 
     fun getUpdatesCacheDir(context: Context): File =
         File(context.cacheDir, APK_UPDATES_DIR).apply { mkdirs() }
@@ -52,46 +55,51 @@ object ApkUpdateUtils {
     }
 
     suspend fun inspectApkUri(context: Context, uri: Uri): Result<ApkInspectInfo> = withContext(Dispatchers.IO) {
-        runCatching {
+        val tempFile = File(getUpdatesCacheDir(context), TEMP_INSPECT_FILE)
+        try {
             val resolver = context.contentResolver
-            var resolvedName = "Baristama-update.apk"
+            var resolvedName = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+                .ifBlank { "Baristama-update.apk" }
             var resolvedSize = -1L
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0) {
-                        val n = c.getString(nameIdx)
-                        if (!n.isNullOrBlank()) resolvedName = n.trim()
-                    }
-                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) {
-                        resolvedSize = c.getLong(sizeIdx)
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0) {
+                            val n = c.getString(nameIdx)
+                            if (!n.isNullOrBlank()) resolvedName = n.trim()
+                        }
+                        if (sizeIdx >= 0 && !c.isNull(sizeIdx)) {
+                            resolvedSize = c.getLong(sizeIdx)
+                        }
                     }
                 }
             }
 
-            require(resolvedName.lowercase(Locale.US).endsWith(".apk")) {
-                "File yang dipilih harus berekstensi .apk"
-            }
-
-            val tempFile = File(getUpdatesCacheDir(context), TEMP_INSPECT_FILE)
+            if (tempFile.exists()) tempFile.delete()
             resolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var total = 0L
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read <= 0) break
                         total += read
                         require(total <= MAX_APK_BYTES) {
-                            "Ukuran file APK melebihi batas maksimal 90 MB."
+                            "Ukuran file APK melebihi batas maksimal 100 MB."
                         }
                         output.write(buffer, 0, read)
                     }
+                    output.flush()
                     if (resolvedSize <= 0L) resolvedSize = total
                 }
             } ?: error("Tidak dapat membaca file APK dari perangkat.")
 
+            if (tempFile.length() > 0L) {
+                resolvedSize = tempFile.length()
+            }
             require(resolvedSize > 1024L) { "File APK tidak valid atau terlalu kecil." }
 
             val pm = context.packageManager
@@ -105,23 +113,34 @@ object ApkUpdateUtils {
                 pm.getPackageArchiveInfo(tempFile.absolutePath, 0)
             }
 
-            runCatching { tempFile.delete() }
-
             val pkgName = pkgInfo?.packageName.orEmpty()
             require(pkgInfo != null && pkgName.isNotBlank()) {
-                "File tidak dikenali sebagai paket installer Android (.apk) yang valid."
+                "File yang dipilih bukan paket installer Android (.apk) yang valid."
+            }
+
+            if (!resolvedName.lowercase(Locale.US).endsWith(".apk")) {
+                resolvedName = "$resolvedName.apk"
             }
 
             val vCode = PackageInfoCompat.getLongVersionCode(pkgInfo).coerceAtLeast(1L)
             val vName = pkgInfo.versionName?.trim().orEmpty().ifBlank { "v$vCode" }
 
-            ApkInspectInfo(
-                fileName = resolvedName.take(120),
-                fileSizeBytes = resolvedSize,
-                versionCode = vCode,
-                versionName = vName.take(40),
-                packageName = pkgName
+            Result.success(
+                ApkInspectInfo(
+                    fileName = resolvedName.take(120),
+                    fileSizeBytes = resolvedSize,
+                    versionCode = vCode,
+                    versionName = vName.take(40),
+                    packageName = pkgName,
+                    stagedFile = tempFile
+                )
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { tempFile.delete() }
+            throw e
+        } catch (e: Throwable) {
+            runCatching { tempFile.delete() }
+            Result.failure(e)
         }
     }
 

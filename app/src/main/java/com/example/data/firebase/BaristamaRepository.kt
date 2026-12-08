@@ -492,11 +492,16 @@ class BaristamaRepository(
         return try {
             val uid = requireUserId()
             val ref = userDoc(uid).collection("appConfig").document("main")
-            val exists = ref.get().await().exists()
-            if (!exists) {
-                ref.set(config.toSaveMap(uid)).await()
-            } else {
+            try {
                 ref.update(config.toUpdateMap()).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    ref.set(config.toSaveMap(uid)).await()
+                } else {
+                    throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2467,68 +2472,51 @@ class BaristamaRepository(
         onProgress: (uploadedChunks: Int, totalChunks: Int) -> Unit
     ): Result<BaristamaAppConfig> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/appUpdates"
-        return try {
+        var createdUpdateRef: com.google.firebase.firestore.DocumentReference? = null
+        try {
             val uid = requireUserId()
-            val rawChunkBytes = 450_000 // divisible by 3 -> 600,000 Base64 chars (< 650,000 rule limit)
-            val totalChunks = ((inspectInfo.fileSizeBytes + rawChunkBytes - 1L) / rawChunkBytes)
+            val rawChunkBytes = 420_000 // divisible by 3 -> 560,000 Base64 chars (< 650,000 rule limit)
+            val actualSize = inspectInfo.stagedFile?.takeIf { it.exists() }?.length() ?: inspectInfo.fileSizeBytes
+            val totalChunks = ((actualSize + rawChunkBytes - 1L) / rawChunkBytes)
                 .toInt()
                 .coerceAtLeast(1)
             require(totalChunks <= 249) {
-                "Ukuran APK terlalu besar (maksimal sekitar 90 MB)."
+                "Ukuran APK terlalu besar (maksimal sekitar 100 MB)."
             }
 
             val updateId = "apk_${inspectInfo.versionCode}_${System.currentTimeMillis()}"
             val updateRef = userDoc(uid).collection("appUpdates").document(updateId)
+            createdUpdateRef = updateRef
             path = updateRef.path
 
             val parentPayload = mapOf(
                 "userId" to uid,
                 "updateId" to updateId,
                 "fileName" to inspectInfo.fileName.take(120),
-                "fileSizeBytes" to inspectInfo.fileSizeBytes,
+                "fileSizeBytes" to actualSize,
                 "versionCode" to inspectInfo.versionCode,
                 "versionName" to inspectInfo.versionName.take(40),
                 "chunkCount" to totalChunks,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            updateRef.set(parentPayload).await()
+            withTimeout(25_000L) {
+                updateRef.set(parentPayload).await()
+            }
 
             var uploadedCount = 0
             withContext(Dispatchers.IO) {
-                val resolver = context.contentResolver
-                resolver.openInputStream(uri)?.use { input ->
+                val staged = inspectInfo.stagedFile?.takeIf { it.exists() && it.length() > 0L }
+                val stream = staged?.inputStream()
+                    ?: context.contentResolver.openInputStream(uri)
+                    ?: error("Tidak dapat membaca file APK dari perangkat.")
+                stream.use { input ->
                     val buffer = ByteArray(rawChunkBytes)
-                    val batchList = ArrayList<Pair<Int, String>>(4)
                     var chunkIdx = 0
-
-                    suspend fun flushBatch() {
-                        if (batchList.isEmpty()) return
-                        coroutineScope {
-                            batchList.map { (idx, b64) ->
-                                async {
-                                    val chunkPayload = mapOf(
-                                        "userId" to uid,
-                                        "updateId" to updateId,
-                                        "chunkIndex" to idx,
-                                        "chunkData" to b64,
-                                        "createdAt" to FieldValue.serverTimestamp()
-                                    )
-                                    updateRef.collection("chunks")
-                                        .document(idx.toString())
-                                        .set(chunkPayload)
-                                        .await()
-                                }
-                            }.awaitAll()
-                        }
-                        uploadedCount += batchList.size
-                        batchList.clear()
-                        withContext(Dispatchers.Main) {
-                            onProgress(uploadedCount.coerceAtMost(totalChunks), totalChunks)
-                        }
-                    }
-
                     while (true) {
+                        coroutineContext[kotlinx.coroutines.Job]?.let {
+                            if (!it.isActive) throw CancellationException("Upload cancelled")
+                        }
                         var filled = 0
                         while (filled < rawChunkBytes) {
                             val n = input.read(buffer, filled, rawChunkBytes - filled)
@@ -2537,14 +2525,26 @@ class BaristamaRepository(
                         }
                         if (filled <= 0) break
                         val b64 = Base64.encodeToString(buffer, 0, filled, Base64.NO_WRAP)
-                        batchList += (chunkIdx to b64)
+                        val chunkPayload = mapOf(
+                            "userId" to uid,
+                            "updateId" to updateId,
+                            "chunkIndex" to chunkIdx,
+                            "chunkData" to b64,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                        withTimeout(30_000L) {
+                            updateRef.collection("chunks")
+                                .document(chunkIdx.toString())
+                                .set(chunkPayload)
+                                .await()
+                        }
                         chunkIdx++
-                        if (batchList.size >= 4) {
-                            flushBatch()
+                        uploadedCount++
+                        withContext(Dispatchers.Main) {
+                            onProgress(uploadedCount.coerceAtMost(totalChunks), totalChunks)
                         }
                     }
-                    flushBatch()
-                } ?: error("Tidak dapat membaca file APK dari perangkat.")
+                }
             }
 
             val updatedConfig = currentConfig.copy(
@@ -2552,13 +2552,13 @@ class BaristamaRepository(
                 latestAppVersionCode = maxOf(inspectInfo.versionCode, currentConfig.latestAppVersionCode),
                 latestAppVersionName = inspectInfo.versionName,
                 appApkFileName = inspectInfo.fileName,
-                appApkFileSizeBytes = inspectInfo.fileSizeBytes,
+                appApkFileSizeBytes = actualSize,
                 appApkChunkCount = uploadedCount.toLong().coerceAtLeast(1L),
                 appApkUpdateId = updateId
             )
             saveAppConfig(updatedConfig).getOrThrow()
 
-            // Remove older APK update docs in background after new config is safely stored
+            // Remove older APK update docs after new config is safely stored
             runCatching {
                 val allUpdates = userDoc(uid).collection("appUpdates").get().await()
                 allUpdates.documents.filter { it.id != updateId }.forEach { oldDoc ->
@@ -2572,12 +2572,42 @@ class BaristamaRepository(
                 }
             }
 
-            Result.success(updatedConfig)
+            return Result.success(updatedConfig)
         } catch (e: CancellationException) {
+            val partialRef = createdUpdateRef
+            if (partialRef != null) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        val partialChunks = runCatching { partialRef.collection("chunks").get().await() }.getOrNull()
+                        partialChunks?.documents?.chunked(200)?.forEach { group ->
+                            val b = db.batch()
+                            group.forEach { b.delete(it.reference) }
+                            runCatching { b.commit().await() }
+                        }
+                        runCatching { partialRef.delete().await() }
+                    }
+                }
+            }
             throw e
         } catch (e: Exception) {
+            val partialRef = createdUpdateRef
+            if (partialRef != null) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        val partialChunks = runCatching { partialRef.collection("chunks").get().await() }.getOrNull()
+                        partialChunks?.documents?.chunked(200)?.forEach { group ->
+                            val b = db.batch()
+                            group.forEach { b.delete(it.reference) }
+                            runCatching { b.commit().await() }
+                        }
+                        runCatching { partialRef.delete().await() }
+                    }
+                }
+            }
             handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
+            return Result.failure(e)
+        } finally {
+            runCatching { inspectInfo.stagedFile?.delete() }
         }
     }
 

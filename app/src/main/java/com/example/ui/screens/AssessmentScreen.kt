@@ -210,7 +210,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
             AnimatedContent(
                 targetState = if (canEdit) selectedTab else 0,
                 transitionSpec = {
-                    fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+                    fadeIn(tween(480)) togetherWith fadeOut(tween(220))
                 },
                 label = "assessment_tab_fade"
             ) { currentTab ->

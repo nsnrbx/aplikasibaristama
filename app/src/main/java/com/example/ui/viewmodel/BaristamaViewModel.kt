@@ -43,12 +43,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -122,14 +124,29 @@ class BaristamaViewModel(
     private val _apkTransferLabel = MutableStateFlow<String?>(null)
     val apkTransferLabel: StateFlow<String?> = _apkTransferLabel.asStateFlow()
 
+    private var apkTransferJob: Job? = null
+
     private val cacheLock = Any()
     private val _cachedSnapshot = MutableStateFlow(portalCache.load())
+    private val _cacheDirtyCounter = MutableStateFlow(0L)
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            _cacheDirtyCounter.collectLatest { count ->
+                if (count <= 0L) return@collectLatest
+                delay(450L)
+                val latest = synchronized(cacheLock) { _cachedSnapshot.value }
+                portalCache.save(latest)
+            }
+        }
+    }
 
     private fun updatePortalSnapshot(transform: (CachedPortalSnapshot) -> CachedPortalSnapshot) {
         synchronized(cacheLock) {
             val updated = transform(_cachedSnapshot.value)
+            if (updated == _cachedSnapshot.value) return
             _cachedSnapshot.value = updated
-            portalCache.save(updated)
+            _cacheDirtyCounter.value = _cacheDirtyCounter.value + 1L
         }
     }
 
@@ -318,22 +335,20 @@ class BaristamaViewModel(
     init {
         if (currentUserId.isNotBlank() && initialPinAccount == null) {
             viewModelScope.launch {
-                try {
-                    _isBusy.value = true
-                    repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
-                        .onFailure { err ->
-                            _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
-                        }
-                    repository.syncAdminInstalledVersion(
-                        uid = currentUserId,
-                        installedVersionCode = BuildConfig.VERSION_CODE,
-                        installedVersionName = BuildConfig.VERSION_NAME
-                    )
-                    repository.purgeOrphanedStudentRecords()
-                    repository.syncAllMemberLoginsForUser(currentUserId)
-                } finally {
-                    _isBusy.value = false
-                }
+                repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
+                    .onFailure { err ->
+                        _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
+                    }
+                repository.syncAdminInstalledVersion(
+                    uid = currentUserId,
+                    installedVersionCode = BuildConfig.VERSION_CODE,
+                    installedVersionName = BuildConfig.VERSION_NAME
+                )
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                delay(800L)
+                repository.purgeOrphanedStudentRecords()
+                repository.syncAllMemberLoginsForUser(currentUserId)
             }
         } else if (isMemberPinSession && initialPinAccount != null && currentUserId.isNotBlank()) {
             viewModelScope.launch {
@@ -349,18 +364,20 @@ class BaristamaViewModel(
                                 _linkedMemberId.value = fresh.linkedMemberId
                                 _activeRole.value = fresh.appRole
                                 _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
-                                portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                withContext(Dispatchers.IO) {
+                                    portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                }
                                 if (isSessionForeground && fresh.linkedMemberId != prevLinked) {
                                     sendPresenceUpdate(online = true)
                                 }
                             }
                             is MemberLoginOutcome.Inactive -> {
-                                portalCache.setAutoRestoreSession(false)
+                                withContext(Dispatchers.IO) { portalCache.setAutoRestoreSession(false) }
                                 _sessionInvalidatedMessage.value =
                                     "Akun \"${outcome.fullName}\" sedang dinonaktifkan oleh Admin."
                             }
                             MemberLoginOutcome.NotFound -> {
-                                portalCache.setAutoRestoreSession(false)
+                                withContext(Dispatchers.IO) { portalCache.setAutoRestoreSession(false) }
                                 _sessionInvalidatedMessage.value =
                                     "Username atau PIN akun Anda telah diubah atau dihapus oleh Admin. Silakan masuk ulang."
                             }
@@ -371,7 +388,7 @@ class BaristamaViewModel(
                     .collect { liveSession ->
                         if (liveSession == null) {
                             if (verifiedServerDoc) {
-                                portalCache.setAutoRestoreSession(false)
+                                withContext(Dispatchers.IO) { portalCache.setAutoRestoreSession(false) }
                                 _sessionInvalidatedMessage.value =
                                     "Username atau PIN akun Anda telah diubah atau dihapus oleh Admin. Silakan masuk ulang."
                             }
@@ -380,7 +397,7 @@ class BaristamaViewModel(
                         verifiedServerDoc = true
                         val fresh = liveSession.account
                         if (!fresh.active) {
-                            portalCache.setAutoRestoreSession(false)
+                            withContext(Dispatchers.IO) { portalCache.setAutoRestoreSession(false) }
                             _sessionInvalidatedMessage.value =
                                 "Akun \"${fresh.fullName}\" sedang dinonaktifkan oleh Admin."
                             return@collect
@@ -390,7 +407,9 @@ class BaristamaViewModel(
                         _linkedMemberId.value = fresh.linkedMemberId
                         _activeRole.value = fresh.appRole
                         _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
-                        portalCache.cacheAuthenticatedMember(fresh, liveSession.hostUserId)
+                        withContext(Dispatchers.IO) {
+                            portalCache.cacheAuthenticatedMember(fresh, liveSession.hostUserId)
+                        }
                         if (isSessionForeground && fresh.linkedMemberId != prevLinked) {
                             sendPresenceUpdate(online = true)
                         }
@@ -467,7 +486,9 @@ class BaristamaViewModel(
                                 _linkedMemberId.value = fresh.linkedMemberId
                                 _activeRole.value = fresh.appRole
                                 _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
-                                portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                withContext(Dispatchers.IO) {
+                                    portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                }
                                 _feedbackMessage.value = if (fresh.linkedMemberId.isNotBlank()) {
                                     "Data akun siswa berhasil disinkronkan!"
                                 } else {
@@ -514,15 +535,17 @@ class BaristamaViewModel(
                                         _linkedMemberId.value = fresh.linkedMemberId
                                         _activeRole.value = fresh.appRole
                                         _activePortalName.value = fresh.fullName.ifBlank { fresh.username }
-                                        portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                        withContext(Dispatchers.IO) {
+                                            portalCache.cacheAuthenticatedMember(fresh, outcome.session.hostUserId)
+                                        }
                                     }
                                     is MemberLoginOutcome.Inactive -> {
-                                        portalCache.setAutoRestoreSession(false)
+                                        withContext(Dispatchers.IO) { portalCache.setAutoRestoreSession(false) }
                                         _sessionInvalidatedMessage.value =
                                             "Akun \"${outcome.fullName}\" sedang dinonaktifkan oleh Admin."
                                     }
                                     MemberLoginOutcome.NotFound -> {
-                                        portalCache.setAutoRestoreSession(false)
+                                        withContext(Dispatchers.IO) { portalCache.setAutoRestoreSession(false) }
                                         _sessionInvalidatedMessage.value =
                                             "Username atau PIN akun Anda telah diubah atau dihapus oleh Admin. Silakan masuk ulang."
                                     }
@@ -1258,24 +1281,38 @@ class BaristamaViewModel(
 
     fun resetAppConfigToDefault() = saveAppConfig(BaristamaAppConfig())
 
+    fun cancelApkTransfer() {
+        val hadJob = apkTransferJob?.isActive == true || _apkTransferProgress.value != null
+        apkTransferJob?.cancel()
+        apkTransferJob = null
+        _apkTransferProgress.value = null
+        _apkTransferLabel.value = null
+        if (hadJob) {
+            _feedbackMessage.value = "Proses transfer file APK dibatalkan."
+        }
+    }
+
     fun uploadAppUpdateApk(context: Context, uri: Uri) {
         if (isMemberPinSession || _activeRole.value != AppRole.ADMIN || currentUserId.isBlank()) {
             _feedbackMessage.value = "Hanya Admin yang dapat mengunggah file APK pembaruan."
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
-            _apkTransferLabel.value = "Memeriksa paket APK..."
+        val appCtx = context.applicationContext
+        apkTransferJob?.cancel()
+        apkTransferJob = viewModelScope.launch {
+            _apkTransferLabel.value = "Menyiapkan & memeriksa file APK..."
             _apkTransferProgress.value = 0 to 1
             try {
-                val inspectResult = ApkUpdateUtils.inspectApkUri(context, uri)
+                val inspectResult = ApkUpdateUtils.inspectApkUri(appCtx, uri)
                 val info = inspectResult.getOrElse { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "File APK tidak valid."
                     return@launch
                 }
+                val initialChunks = ((info.fileSizeBytes + 419_999L) / 420_000L).toInt().coerceAtLeast(1)
                 _apkTransferLabel.value = "Mengunggah ${info.fileName} (${ApkUpdateUtils.formatFileSize(info.fileSizeBytes)})..."
+                _apkTransferProgress.value = 0 to initialChunks
                 repository.uploadAppUpdateApk(
-                    context = context,
+                    context = appCtx,
                     uri = uri,
                     inspectInfo = info,
                     currentConfig = appConfigState.value
@@ -1288,10 +1325,12 @@ class BaristamaViewModel(
                 }.onFailure { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "Gagal mengunggah APK ke cloud."
                 }
+            } catch (_: CancellationException) {
+                _feedbackMessage.value = "Unggah file APK dibatalkan."
             } finally {
                 _apkTransferProgress.value = null
                 _apkTransferLabel.value = null
-                _isBusy.value = false
+                apkTransferJob = null
             }
         }
     }
@@ -1325,13 +1364,14 @@ class BaristamaViewModel(
             _feedbackMessage.value = "File APK langsung belum tersedia."
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        val appCtx = context.applicationContext
+        apkTransferJob?.cancel()
+        apkTransferJob = viewModelScope.launch {
             _apkTransferLabel.value = "Mengunduh ${config.appApkFileName.ifBlank { "Baristama.apk" }}..."
             _apkTransferProgress.value = 0 to config.appApkChunkCount.toInt().coerceAtLeast(1)
             try {
                 repository.downloadAppUpdateApk(
-                    context = context,
+                    context = appCtx,
                     hostUserId = currentUserId,
                     config = config
                 ) { done, total ->
@@ -1341,10 +1381,12 @@ class BaristamaViewModel(
                 }.onFailure { err ->
                     _feedbackMessage.value = err.localizedMessage ?: "Gagal mengunduh file APK pembaruan."
                 }
+            } catch (_: CancellationException) {
+                _feedbackMessage.value = "Unduhan pembaruan dibatalkan."
             } finally {
                 _apkTransferProgress.value = null
                 _apkTransferLabel.value = null
-                _isBusy.value = false
+                apkTransferJob = null
             }
         }
     }

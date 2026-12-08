@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
@@ -380,13 +381,33 @@ fun AboutAppScreen(viewModel: BaristamaViewModel) {
                             if (apkTransferProgress != null) {
                                 val (done, total) = apkTransferProgress!!
                                 val frac = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                val pct = (frac * 100f).toInt().coerceIn(0, 100)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = apkTransferLabel ?: "Mengunduh pembaruan ($done/$total)...",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = primaryColor
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${apkTransferLabel ?: "Mengunduh pembaruan"} ($pct%)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = primaryColor,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        androidx.compose.material3.IconButton(
+                                            onClick = { viewModel.cancelApkTransfer() },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("about_cancel_download_x_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Batalkan unduhan APK",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
                                     LinearProgressIndicator(
                                         progress = { frac },
                                         modifier = Modifier
@@ -403,18 +424,33 @@ fun AboutAppScreen(viewModel: BaristamaViewModel) {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     if (canDirectApkUpdate) {
-                                        Button(
-                                            onClick = { triggerDirectInstall() },
-                                            enabled = apkTransferProgress == null,
-                                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("about_direct_update_button")
-                                        ) {
-                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("Update Aplikasi", fontWeight = FontWeight.Bold)
+                                        if (apkTransferProgress != null) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.cancelApkTransfer() },
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("about_cancel_download_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Batalkan", fontWeight = FontWeight.Bold)
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = { triggerDirectInstall() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("about_direct_update_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Update Aplikasi", fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
                                     if (canOpenUpdateLink) {

@@ -594,14 +594,14 @@ fun MainAppShell(
                                         dampingRatio = 0.88f,
                                         stiffness = Spring.StiffnessMediumLow
                                     )
-                                    (fadeIn(animationSpec = tween(320, easing = FastOutSlowInEasing)) +
-                                        scaleIn(initialScale = 0.97f, animationSpec = tween(320, easing = FastOutSlowInEasing)) +
+                                    (fadeIn(animationSpec = tween(520, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.98f, animationSpec = tween(520, easing = FastOutSlowInEasing)) +
                                         slideInHorizontally(animationSpec = slideSpec) { width ->
-                                            if (forward) width / 4 else -width / 4
+                                            if (forward) width / 5 else -width / 5
                                         }).togetherWith(
-                                        fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing)) +
-                                            scaleOut(targetScale = 0.985f, animationSpec = tween(200)) +
-                                            slideOutHorizontally(animationSpec = tween(220)) { width ->
+                                        fadeOut(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                                            scaleOut(targetScale = 0.99f, animationSpec = tween(240)) +
+                                            slideOutHorizontally(animationSpec = tween(240)) { width ->
                                                 if (forward) -width / 6 else width / 6
                                             }
                                     )
@@ -774,11 +774,16 @@ fun MainAppShell(
                         }
                     }
                     TextButton(
-                        onClick = { dismissedUpdateKey = currentUpdateKey },
-                        enabled = apkTransferProgress == null,
+                        onClick = {
+                            if (apkTransferProgress != null) {
+                                viewModel.cancelApkTransfer()
+                            } else {
+                                dismissedUpdateKey = currentUpdateKey
+                            }
+                        },
                         modifier = Modifier.testTag("student_update_later_button")
                     ) {
-                        Text("Nanti")
+                        Text(if (apkTransferProgress != null) "Batalkan" else "Nanti")
                     }
                 }
             }

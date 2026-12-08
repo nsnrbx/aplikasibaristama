@@ -231,7 +231,7 @@ fun InventoryScreen(viewModel: BaristamaViewModel) {
             AnimatedContent(
                 targetState = selectedTab,
                 transitionSpec = {
-                    fadeIn(tween(240)) togetherWith fadeOut(tween(160))
+                    fadeIn(tween(480)) togetherWith fadeOut(tween(220))
                 },
                 label = "inventory_tab_fade"
             ) { currentTab ->

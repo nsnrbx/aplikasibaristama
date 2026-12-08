@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,11 +32,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
@@ -84,13 +77,11 @@ import com.example.R
 import com.example.data.model.AgendaEvent
 import com.example.data.model.AppRole
 import com.example.data.model.BaristamaAppConfig
-import com.example.ui.components.BaristamaSegmentedTabs
 import com.example.ui.components.CategoryTabsEditorDialog
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FadeInBlock
-import com.example.ui.components.PillTabItem
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.decodePhotoModel
 import com.example.ui.theme.LocalBaristamaConfig
@@ -130,7 +121,6 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
         .sortedBy { DateUtils.toSortableKey(it.date) }
 
     val agendaCategories = appConfig.resolvedAgendaCategories
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Daftar Agenda, 1 = Kalender
     var categoryFilter by remember { mutableStateOf("Semua") }
     var selectedDay by remember { mutableStateOf<Int?>(null) }
     var showMonthYearPicker by remember { mutableStateOf(false) }
@@ -172,7 +162,6 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
         maxDay to blanks
     }
 
-    val monthShortLabel = "${MONTH_SHORT_ID.getOrElse(calMonth - 1) { "Bln" }} $calYear"
     val monthFullLabel = "${MONTH_FULL_ID.getOrElse(calMonth - 1) { "Bulan" }} $calYear"
     val canGoPrev = calYear > AGENDA_MIN_YEAR || (calYear == AGENDA_MIN_YEAR && calMonth > 1)
     val canGoNext = calYear < AGENDA_MAX_YEAR || (calYear == AGENDA_MAX_YEAR && calMonth < 12)
@@ -185,17 +174,12 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
         }.toSet()
     }
 
-    val filtered = remember(events, categoryFilter, selectedDay, selectedTab, calYear, calMonth) {
+    val filtered = remember(events, categoryFilter, selectedDay, calYear, calMonth) {
         events.filter { ev ->
-            val matchCat = selectedTab == 1 || categoryFilter == "Semua" || ev.category.equals(categoryFilter, ignoreCase = true)
-            val matchPeriod = if (selectedTab == 1) {
-                val p = DateUtils.parseParts(ev.date)
-                p != null && p.first == calYear && p.second == calMonth && (selectedDay == null || p.third == selectedDay)
-            } else {
-                selectedDay == null || DateUtils.parseParts(ev.date)?.let {
-                    it.first == calYear && it.second == calMonth && it.third == selectedDay
-                } == true
-            }
+            val matchCat = categoryFilter == "Semua" || ev.category.equals(categoryFilter, ignoreCase = true)
+            val matchPeriod = selectedDay == null || DateUtils.parseParts(ev.date)?.let {
+                it.first == calYear && it.second == calMonth && it.third == selectedDay
+            } == true
             matchCat && matchPeriod
         }
     }
@@ -218,35 +202,15 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
             }
         }
     ) { innerPadding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            BaristamaSegmentedTabs(
-                tabs = listOf(
-                    PillTabItem("Daftar (${events.size})", Icons.Rounded.EventNote, "agenda_list_tab"),
-                    PillTabItem("Kalender $monthShortLabel", Icons.Rounded.CalendarMonth, "agenda_calendar_tab")
-                ),
-                selectedIndex = selectedTab,
-                onSelect = { selectedTab = it },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-
-            AnimatedContent(
-                targetState = selectedTab,
-                transitionSpec = {
-                    fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
-                },
-                label = "agenda_tab_transition"
-            ) { currentTab ->
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item {
-                        FadeInBlock(delayMillis = 0) {
+            item {
+                FadeInBlock(delayMillis = 0) {
                             val agendaBannerModel = remember(appConfig.customAgendaImageUri) {
                                 decodePhotoModel(appConfig.customAgendaImageUri)
                             }
@@ -279,9 +243,8 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                         }
                     }
 
-                    if (currentTab == 1) {
-                        item {
-                            FadeInBlock(delayMillis = 30) {
+            item {
+                FadeInBlock(delayMillis = 50) {
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -563,30 +526,46 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                                 }
                             }
                         }
-                    } else {
-                        item {
-                            FadeInBlock(delayMillis = 30) {
-                                EditableCategoryTabSection(
-                                    title = "Kelompok Agenda Kegiatan",
-                                    categories = agendaCategories,
-                                    selectedCategory = categoryFilter,
-                                    canEditTabs = canEditTabs,
-                                    onSelectCategory = { categoryFilter = it },
-                                    onEditTabsClick = { showEditTabsDialog = true }
-                                )
-                            }
-                        }
-                        if (selectedDay != null) {
-                            item {
-                                FadeInBlock(delayMillis = 40) {
-                                    SectionHeader(
-                                        title = "Agenda Tanggal $selectedDay $monthFullLabel",
-                                        trailing = { TextButton(onClick = { selectedDay = null }) { Text("Tampilkan Semua") } }
-                                    )
+
+            item {
+                FadeInBlock(delayMillis = 90) {
+                    EditableCategoryTabSection(
+                        title = "Kelompok Agenda Kegiatan",
+                        categories = agendaCategories,
+                        selectedCategory = categoryFilter,
+                        canEditTabs = canEditTabs,
+                        onSelectCategory = { categoryFilter = it },
+                        onEditTabsClick = { showEditTabsDialog = true }
+                    )
+                }
+            }
+
+            item {
+                FadeInBlock(delayMillis = 120) {
+                    SectionHeader(
+                        title = if (selectedDay != null) {
+                            "Agenda $selectedDay $monthFullLabel"
+                        } else {
+                            "Daftar Agenda Kegiatan (${filtered.size})"
+                        },
+                        subtitle = if (selectedDay != null) {
+                            "${filtered.size} kegiatan ditemukan"
+                        } else {
+                            "Semua jadwal kegiatan tercatat"
+                        },
+                        trailing = if (selectedDay != null) {
+                            {
+                                TextButton(
+                                    onClick = { selectedDay = null },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Tampilkan Semua")
                                 }
                             }
-                        }
-                    }
+                        } else null
+                    )
+                }
+            }
 
                     if (filtered.isEmpty()) {
                         item {
@@ -673,8 +652,6 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                         }
                     }
                     item { Spacer(Modifier.height(72.dp)) }
-                }
-            }
         }
     }
 
@@ -816,8 +793,8 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                     ?: BaristamaAppConfig.DEFAULT_AGENDA_CATEGORIES.first()
             )
         }
-        val defaultCalendarDate = remember(selectedTab, selectedDay, calYear, calMonth) {
-            if (selectedTab == 1 && selectedDay != null) {
+        val defaultCalendarDate = remember(selectedDay, calYear, calMonth) {
+            if (selectedDay != null) {
                 String.format(Locale.US, "%02d-%02d-%04d", selectedDay, calMonth, calYear)
             } else {
                 DateUtils.todayDdMmYyyy()

@@ -279,27 +279,33 @@ fun rememberNetworkStatus(): Pair<NetworkStatus, () -> Unit> {
         for (signal in probeRequests) {
             val quickInfo = readActiveNetworkInfo(cm)
             if (!quickInfo.hasInternet) {
-                status = NetworkStatus(
+                val offlineStatus = NetworkStatus(
                     quality = NetworkQuality.OFFLINE,
                     latencyMs = null,
                     transportLabel = "Tidak ada jaringan",
                     isChecking = false
                 )
+                if (status != offlineStatus) status = offlineStatus
             } else {
-                status = status.copy(
+                val checkingStatus = status.copy(
                     transportLabel = quickInfo.transportLabel,
                     isChecking = true
                 )
-                status = evaluateCurrentNetworkStatus(cm).copy(isChecking = false)
+                if (status != checkingStatus) status = checkingStatus
+                val evaluated = evaluateCurrentNetworkStatus(cm).copy(latencyMs = null, isChecking = false)
+                if (status != evaluated) status = evaluated
             }
         }
     }
 
-    // Automatic continuous health check every 2.5s so lag, disconnects, and recoveries update without manual tapping
+    // Automatic background health check every 6s (NetworkCallback already handles instant transitions)
     LaunchedEffect(cm) {
         while (true) {
-            delay(2_500L)
-            status = evaluateCurrentNetworkStatus(cm).copy(isChecking = false)
+            delay(6_000L)
+            val evaluated = evaluateCurrentNetworkStatus(cm).copy(latencyMs = null, isChecking = false)
+            if (status != evaluated) {
+                status = evaluated
+            }
         }
     }
 
@@ -344,27 +350,39 @@ fun NetworkStatusBanner(
     val borderColor by animateColorAsState(targetBorder, animationSpec = spring(), label = "net_border")
     val fgColor by animateColorAsState(targetText, animationSpec = spring(), label = "net_fg")
 
-    val pulseTransition = rememberInfiniteTransition(label = "net_dot_pulse")
-    val dotAlpha by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (status.quality == NetworkQuality.ONLINE) 0.55f else 0.3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (status.quality == NetworkQuality.OFFLINE) 650 else 1100),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "net_dot_alpha"
-    )
+    val shouldAnimatePulse = status.quality != NetworkQuality.ONLINE || status.isChecking
+    val dotAlpha = if (shouldAnimatePulse) {
+        val pulseTransition = rememberInfiniteTransition(label = "net_dot_pulse")
+        val animAlpha by pulseTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.3f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (status.quality == NetworkQuality.OFFLINE) 650 else 1000),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "net_dot_alpha"
+        )
+        animAlpha
+    } else {
+        1f
+    }
 
-    val syncSpinTransition = rememberInfiniteTransition(label = "net_sync_spin")
-    val syncRotation by syncSpinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "net_sync_rotation"
-    )
+    val shouldSpinSync = status.isChecking || status.quality == NetworkQuality.LAGGING
+    val syncRotation = if (shouldSpinSync) {
+        val syncSpinTransition = rememberInfiniteTransition(label = "net_sync_spin")
+        val animRot by syncSpinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "net_sync_rotation"
+        )
+        animRot
+    } else {
+        0f
+    }
 
     val titleText = when (status.quality) {
         NetworkQuality.ONLINE -> buildString {
