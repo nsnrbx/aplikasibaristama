@@ -40,6 +40,7 @@ enum class NavMenu(val route: String, val title: String, val shortLabel: String)
     QUIZ("quiz", "Kuis dan Evaluasi", "Kuis"),
     AGENDA("agenda", "Agenda Kegiatan", "Agenda"),
     ASSESSMENT("assessment", "Penilaian Anggota", "Penilaian"),
+    SKU_SKK("sku_skk", "SKU & SKK", "SKU & SKK"),
     ACHIEVEMENTS("achievements", "Prestasi", "Prestasi"),
     ADMINISTRATION("administration", "Administrasi", "Admin"),
     INVENTORY("inventory", "Inventaris", "Inventaris"),
@@ -652,6 +653,65 @@ data class Announcement(
 
 @Keep
 @IgnoreExtraProperties
+data class SkuSkkItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val orderNo: Long = 1L,
+    val pointTitle: String = "",
+    val category: String = "SKU",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "orderNo" to orderNo.coerceIn(1L, 500L),
+        "pointTitle" to pointTitle.trim().take(500),
+        "category" to if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU",
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "orderNo" to orderNo.coerceIn(1L, 500L),
+        "pointTitle" to pointTitle.trim().take(500),
+        "category" to if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU",
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SkuSkkStatus(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val memberId: String = "",
+    val itemId: String = "",
+    val passed: Boolean = false,
+    val evaluatorName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("memberId", memberId.trim().take(128))
+        put("itemId", itemId.trim().take(128))
+        put("passed", passed)
+        if (evaluatorName.isNotBlank()) put("evaluatorName", evaluatorName.trim().take(120))
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("memberId", memberId.trim().take(128))
+        put("itemId", itemId.trim().take(128))
+        put("passed", passed)
+        if (evaluatorName.isNotBlank()) put("evaluatorName", evaluatorName.trim().take(120))
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class UserPresence(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -739,6 +799,7 @@ data class BaristamaAppConfig(
     val studentAllowQuiz: Boolean = true,
     val studentAllowAgenda: Boolean = true,
     val studentAllowAssessment: Boolean = true,
+    val studentAllowSkuSkk: Boolean = true,
     val studentAllowAchievements: Boolean = true,
     val studentAllowGallery: Boolean = true,
     val studentAllowQrCard: Boolean = true,
@@ -818,6 +879,7 @@ data class BaristamaAppConfig(
         put("studentAllowQuiz", studentAllowQuiz)
         put("studentAllowAgenda", studentAllowAgenda)
         put("studentAllowAssessment", studentAllowAssessment)
+        put("studentAllowSkuSkk", studentAllowSkuSkk)
         put("studentAllowAchievements", studentAllowAchievements)
         put("studentAllowGallery", studentAllowGallery)
         put("studentAllowQrCard", studentAllowQrCard)
@@ -830,8 +892,8 @@ data class BaristamaAppConfig(
         put("latestAppVersionCode", latestAppVersionCode.coerceIn(1L, 2_147_483_647L))
         put("latestAppVersionName", latestAppVersionName.trim().take(40))
         put("appApkFileName", appApkFileName.trim().take(120))
-        put("appApkFileSizeBytes", appApkFileSizeBytes.coerceIn(0L, 130_000_000L))
-        put("appApkChunkCount", appApkChunkCount.coerceIn(0L, 400L))
+        put("appApkFileSizeBytes", appApkFileSizeBytes.coerceIn(0L, 540_000_000L))
+        put("appApkChunkCount", appApkChunkCount.coerceIn(0L, 1200L))
         put("appApkUpdateId", appApkUpdateId.trim().take(80))
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
@@ -860,6 +922,7 @@ data class BaristamaAppConfig(
         put("studentAllowQuiz", studentAllowQuiz)
         put("studentAllowAgenda", studentAllowAgenda)
         put("studentAllowAssessment", studentAllowAssessment)
+        put("studentAllowSkuSkk", studentAllowSkuSkk)
         put("studentAllowAchievements", studentAllowAchievements)
         put("studentAllowGallery", studentAllowGallery)
         put("studentAllowQrCard", studentAllowQrCard)
@@ -872,8 +935,8 @@ data class BaristamaAppConfig(
         put("latestAppVersionCode", latestAppVersionCode.coerceIn(1L, 2_147_483_647L))
         put("latestAppVersionName", latestAppVersionName.trim().take(40))
         put("appApkFileName", appApkFileName.trim().take(120))
-        put("appApkFileSizeBytes", appApkFileSizeBytes.coerceIn(0L, 130_000_000L))
-        put("appApkChunkCount", appApkChunkCount.coerceIn(0L, 400L))
+        put("appApkFileSizeBytes", appApkFileSizeBytes.coerceIn(0L, 540_000_000L))
+        put("appApkChunkCount", appApkChunkCount.coerceIn(0L, 1200L))
         put("appApkUpdateId", appApkUpdateId.trim().take(80))
         put("updatedAt", FieldValue.serverTimestamp())
     }

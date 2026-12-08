@@ -23,6 +23,8 @@ import com.example.data.model.MemberAssessment
 import com.example.data.model.QuizAttempt
 import com.example.data.model.QuizQuestion
 import com.example.data.model.ScoutMember
+import com.example.data.model.SkuSkkItem
+import com.example.data.model.SkuSkkStatus
 import com.example.data.model.StaffAccount
 import com.example.data.model.UserPresence
 import com.example.data.model.UserWorkspace
@@ -387,6 +389,12 @@ class BaristamaRepository(
     fun observeAssessments(uid: String, allowStudentRead: Boolean = false): Flow<List<MemberAssessment>> =
         observeSubcollection(uid, "assessments", MemberAssessment::class.java, requireOwnerAuth = !allowStudentRead)
 
+    fun observeSkuSkkItems(uid: String, allowStudentRead: Boolean = false): Flow<List<SkuSkkItem>> =
+        observeSubcollection(uid, "skuSkkItems", SkuSkkItem::class.java, requireOwnerAuth = !allowStudentRead)
+
+    fun observeSkuSkkStatuses(uid: String, allowStudentRead: Boolean = false): Flow<List<SkuSkkStatus>> =
+        observeSubcollection(uid, "skuSkkStatuses", SkuSkkStatus::class.java, requireOwnerAuth = !allowStudentRead)
+
     fun observeAchievements(uid: String, allowStudentRead: Boolean = false): Flow<List<Achievement>> =
         observeSubcollection(uid, "achievements", Achievement::class.java, requireOwnerAuth = !allowStudentRead)
 
@@ -673,7 +681,7 @@ class BaristamaRepository(
             val collections = listOf(
                 "staffAccounts", "members", "memberPresence", "attendanceSessions", "attendanceRecords",
                 "learningMaterials", "quizQuestions", "quizAttempts", "agendaEvents",
-                "assessments", "achievements", "inventoryItems", "inventoryTransactions",
+                "assessments", "skuSkkStatuses", "achievements", "inventoryItems", "inventoryTransactions",
                 "galleryPhotos", "announcements"
             )
             for (col in collections) {
@@ -1077,11 +1085,72 @@ class BaristamaRepository(
                 fullName = cleanFullName,
                 linkedMemberId = resolvedLinkedId
             )
+
+            val projectId = getProjectId()
+            val databaseId = getDatabaseId()
+            val idToken = getFirebaseIdToken(forceRefresh = false)
+
             if (resolvedAccount.id.isBlank()) {
                 val docRef = userDoc(uid).collection("staffAccounts").document()
-                upsertMemberLoginIndex(uid, docRef.id, resolvedAccount)
-                docRef.set(resolvedAccount.toCreateMap(uid)).await()
-                Result.success(resolvedAccount.copy(id = docRef.id))
+                val newKey = computeMemberLoginKey(cleanUsername, cleanPin)
+                val finalAcc = resolvedAccount.copy(id = docRef.id)
+                if (idToken != null) {
+                    val staffFields = buildStaffRestFields(uid, finalAcc, includeOwnerAndCreate = true)
+                    val loginFields = buildMemberLoginRestFields(uid, docRef.id, finalAcc, includeHost = true)
+                    val existingLogin = runCatching {
+                        withTimeout(4_000L) { db.collection("memberLogins").document(newKey).get(Source.SERVER).await() }
+                    }.getOrNull()
+                    val canUpdateLogin = existingLogin?.exists() == true &&
+                        existingLogin.getString("hostUserId") == uid &&
+                        existingLogin.getTimestamp("createdAt") != null
+                    if (existingLogin?.exists() == true && !canUpdateLogin) {
+                        val preDelete = JSONArray().apply {
+                            put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "memberLogins/$newKey")))
+                        }
+                        runCatching { commitFirestoreWritesViaRest(projectId, databaseId, preDelete, idToken) }
+                    }
+                    val writes = JSONArray().apply {
+                        if (canUpdateLogin) {
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = "memberLogins/$newKey",
+                                    fields = buildMemberLoginRestFields(uid, docRef.id, finalAcc, includeHost = false),
+                                    serverTimestampFields = listOf("updatedAt"),
+                                    updateMaskFields = listOf("staffId", "username", "fullName", "role", "linkedMemberId", "active")
+                                )
+                            )
+                        } else {
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = "memberLogins/$newKey",
+                                    fields = loginFields,
+                                    serverTimestampFields = listOf("createdAt", "updatedAt")
+                                )
+                            )
+                        }
+                        put(
+                            buildRestWriteObj(
+                                projectId = projectId,
+                                databaseId = databaseId,
+                                docRelativePath = docRef.path,
+                                fields = staffFields,
+                                serverTimestampFields = listOf("createdAt", "updatedAt")
+                            )
+                        )
+                    }
+                    commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
+                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
+                } else {
+                    withTimeout(12_000L) {
+                        upsertMemberLoginIndex(uid, docRef.id, finalAcc)
+                        docRef.set(finalAcc.toCreateMap(uid)).await()
+                    }
+                }
+                Result.success(finalAcc)
             } else {
                 val docRef = userDoc(uid).collection("staffAccounts").document(resolvedAccount.id)
                 val oldSnap = currentStaffDocs.firstOrNull { it.id == resolvedAccount.id }
@@ -1096,33 +1165,146 @@ class BaristamaRepository(
                     }
                 val oldUsername = oldSnap?.getString("username").orEmpty()
                 val oldPin = oldSnap?.getString("pinCode").orEmpty()
-                upsertMemberLoginIndex(uid, resolvedAccount.id, resolvedAccount)
-                if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
-                    val newKey = computeMemberLoginKey(resolvedAccount.username, resolvedAccount.pinCode)
-                    val oldKeys = listOf(
+                val newKey = computeMemberLoginKey(resolvedAccount.username, resolvedAccount.pinCode)
+                val staleKeys = if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
+                    listOf(
                         computeMemberLoginKey(oldUsername, oldPin),
                         computeMemberLoginKey(normalizeMemberUsername(oldUsername), oldPin)
-                    ).distinct()
-                    oldKeys.filter { it != newKey }.forEach { staleKey ->
-                        runCatching { db.collection("memberLogins").document(staleKey).delete().await() }
-                    }
+                    ).distinct().filter { it != newKey }
+                } else {
+                    emptyList()
                 }
-                // Always attempt update() first for existing doc IDs to preserve createdAt & satisfy rules,
-                // only creating if NOT_FOUND or recreating if legacy doc schema fails validation.
-                try {
-                    docRef.update(resolvedAccount.toUpdateMap()).await()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: FirebaseFirestoreException) {
-                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                        docRef.set(resolvedAccount.toCreateMap(uid)).await()
-                    } else {
-                        runCatching { docRef.delete().await() }
-                        docRef.set(resolvedAccount.toCreateMap(uid)).await()
+
+                if (idToken != null) {
+                    val existingNewLogin = runCatching {
+                        withTimeout(4_000L) { db.collection("memberLogins").document(newKey).get(Source.SERVER).await() }
+                    }.getOrNull()
+
+                    val canUpdateLogin = existingNewLogin?.exists() == true &&
+                        existingNewLogin.getString("hostUserId") == uid &&
+                        existingNewLogin.getTimestamp("createdAt") != null
+
+                    val canPartialUpdateStaff = oldSnap?.exists() == true &&
+                        oldSnap.getString("userId") == uid &&
+                        oldSnap.getTimestamp("createdAt") != null
+
+                    // Never place two writes for the same doc path in one REST :commit call
+                    val preDeletes = JSONArray()
+                    if (existingNewLogin?.exists() == true && !canUpdateLogin) {
+                        preDeletes.put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "memberLogins/$newKey")))
                     }
-                } catch (_: Exception) {
-                    runCatching { docRef.delete().await() }
-                    docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                    if (!canPartialUpdateStaff && oldSnap?.exists() == true) {
+                        preDeletes.put(JSONObject().put("delete", restDocFullName(projectId, databaseId, docRef.path)))
+                    }
+                    if (preDeletes.length() > 0) {
+                        runCatching { commitFirestoreWritesViaRest(projectId, databaseId, preDeletes, idToken) }
+                    }
+
+                    val writes = JSONArray().apply {
+                        if (canUpdateLogin) {
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = "memberLogins/$newKey",
+                                    fields = buildMemberLoginRestFields(uid, resolvedAccount.id, resolvedAccount, includeHost = false),
+                                    serverTimestampFields = listOf("updatedAt"),
+                                    updateMaskFields = listOf("staffId", "username", "fullName", "role", "linkedMemberId", "active")
+                                )
+                            )
+                        } else {
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = "memberLogins/$newKey",
+                                    fields = buildMemberLoginRestFields(uid, resolvedAccount.id, resolvedAccount, includeHost = true),
+                                    serverTimestampFields = listOf("createdAt", "updatedAt")
+                                )
+                            )
+                        }
+                        staleKeys.forEach { stale ->
+                            put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "memberLogins/$stale")))
+                        }
+                        if (canPartialUpdateStaff) {
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = docRef.path,
+                                    fields = buildStaffRestFields(uid, resolvedAccount, includeOwnerAndCreate = false),
+                                    serverTimestampFields = listOf("updatedAt"),
+                                    updateMaskFields = listOf("username", "pinCode", "fullName", "role", "linkedMemberId", "active")
+                                )
+                            )
+                        } else {
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = docRef.path,
+                                    fields = buildStaffRestFields(uid, resolvedAccount, includeOwnerAndCreate = true),
+                                    serverTimestampFields = listOf("createdAt", "updatedAt")
+                                )
+                            )
+                        }
+                    }
+
+                    try {
+                        commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
+                    } catch (restErr: Exception) {
+                        if (restErr is CancellationException) throw restErr
+                        // Recreate cleanly in two steps if document shape drifted on server
+                        val deleteFirst = JSONArray().apply {
+                            put(JSONObject().put("delete", restDocFullName(projectId, databaseId, docRef.path)))
+                            put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "memberLogins/$newKey")))
+                        }
+                        runCatching { commitFirestoreWritesViaRest(projectId, databaseId, deleteFirst, idToken) }
+                        val createWrites = JSONArray().apply {
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = docRef.path,
+                                    fields = buildStaffRestFields(uid, resolvedAccount, includeOwnerAndCreate = true),
+                                    serverTimestampFields = listOf("createdAt", "updatedAt")
+                                )
+                            )
+                            put(
+                                buildRestWriteObj(
+                                    projectId = projectId,
+                                    databaseId = databaseId,
+                                    docRelativePath = "memberLogins/$newKey",
+                                    fields = buildMemberLoginRestFields(uid, resolvedAccount.id, resolvedAccount, includeHost = true),
+                                    serverTimestampFields = listOf("createdAt", "updatedAt")
+                                )
+                            )
+                        }
+                        commitFirestoreWritesViaRest(projectId, databaseId, createWrites, idToken)
+                    }
+                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
+                } else {
+                    withTimeout(12_000L) {
+                        upsertMemberLoginIndex(uid, resolvedAccount.id, resolvedAccount)
+                        staleKeys.forEach { staleKey ->
+                            runCatching { db.collection("memberLogins").document(staleKey).delete().await() }
+                        }
+                        try {
+                            docRef.update(resolvedAccount.toUpdateMap()).await()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: FirebaseFirestoreException) {
+                            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                                docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                            } else {
+                                runCatching { docRef.delete().await() }
+                                docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                            }
+                        } catch (_: Exception) {
+                            runCatching { docRef.delete().await() }
+                            docRef.set(resolvedAccount.toCreateMap(uid)).await()
+                        }
+                    }
                 }
                 Result.success(resolvedAccount)
             }
@@ -1138,27 +1320,45 @@ class BaristamaRepository(
         return try {
             val uid = requireUserId()
             val docRef = userDoc(uid).collection("staffAccounts").document(id)
-            val oldSnap = runCatching { docRef.get().await() }.getOrNull()
+            val oldSnap = runCatching { withTimeoutOrNull(3_000L) { docRef.get().await() } }.getOrNull()
             val oldUsername = oldSnap?.getString("username").orEmpty()
             val oldPin = oldSnap?.getString("pinCode").orEmpty()
-            if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
-                val oldKeys = listOf(
+            val oldKeys = if (oldUsername.isNotBlank() && oldPin.isNotBlank()) {
+                listOf(
                     computeMemberLoginKey(oldUsername, oldPin),
                     computeMemberLoginKey(normalizeMemberUsername(oldUsername), oldPin)
                 ).distinct()
+            } else {
+                emptyList()
+            }
+            val idToken = getFirebaseIdToken(forceRefresh = false)
+            if (idToken != null) {
+                val projectId = getProjectId()
+                val databaseId = getDatabaseId()
+                val writes = JSONArray().apply {
+                    oldKeys.forEach { oldKey ->
+                        put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "memberLogins/$oldKey")))
+                    }
+                    put(JSONObject().put("delete", restDocFullName(projectId, databaseId, docRef.path)))
+                    put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "users/$uid/memberPresence/staff_$id")))
+                }
+                commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
+            } else {
                 oldKeys.forEach { oldKey ->
                     runCatching { db.collection("memberLogins").document(oldKey).delete().await() }
                 }
+                docRef.delete().await()
+                runCatching { userDoc(uid).collection("memberPresence").document("staff_$id").delete().await() }
             }
-            docRef.delete().await()
-            runCatching { userDoc(uid).collection("memberPresence").document("staff_$id").delete().await() }
             runCatching {
-                userDoc(uid).collection("memberPresence")
-                    .whereEqualTo("staffId", id)
-                    .get()
-                    .await()
-                    .documents
-                    .forEach { runCatching { it.reference.delete().await() } }
+                withTimeoutOrNull(4_000L) {
+                    userDoc(uid).collection("memberPresence")
+                        .whereEqualTo("staffId", id)
+                        .get()
+                        .await()
+                        .documents
+                        .forEach { runCatching { it.reference.delete().await() } }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1290,7 +1490,21 @@ class BaristamaRepository(
                 batch.commit().await()
             }
 
-            // 4. Delete any presence document belonging to this student or their staff accounts
+            // 4. Delete all SKU & SKK statuses belonging to this student
+            val memberSkuDocs = runCatching {
+                userDoc(uid).collection("skuSkkStatuses")
+                    .whereEqualTo("memberId", cleanId)
+                    .get()
+                    .await()
+                    .documents
+            }.getOrDefault(emptyList())
+            memberSkuDocs.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+
+            // 5. Delete any presence document belonging to this student or their staff accounts
             runCatching { userDoc(uid).collection("memberPresence").document(cleanId).delete().await() }
             runCatching {
                 userDoc(uid).collection("memberPresence")
@@ -1301,7 +1515,7 @@ class BaristamaRepository(
                     .forEach { runCatching { it.reference.delete().await() } }
             }
 
-            // 5. Delete member profile document itself
+            // 6. Delete member profile document itself
             userDoc(uid).collection("members").document(cleanId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1456,6 +1670,22 @@ class BaristamaRepository(
                 memberId.isNotBlank() && memberId !in validMemberIds
             }.orEmpty()
             orphanedPresence.chunked(350).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+                removedCount += chunk.size
+            }
+
+            val serverSkuStatuses = runCatching {
+                withTimeout(10_000L) {
+                    userDoc(uid).collection("skuSkkStatuses").get(Source.SERVER).await()
+                }
+            }.getOrNull()
+            val orphanedSkuStatuses = serverSkuStatuses?.documents?.filter { doc ->
+                val memberId = doc.getString("memberId").orEmpty().trim()
+                memberId.isNotBlank() && memberId !in validMemberIds
+            }.orEmpty()
+            orphanedSkuStatuses.chunked(350).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { batch.delete(it.reference) }
                 batch.commit().await()
@@ -2269,6 +2499,336 @@ class BaristamaRepository(
 
     suspend fun deleteAssessment(id: String): Result<Unit> = deleteDoc("assessments", id)
 
+    // SKU & SKK
+    suspend fun saveSkuSkkItem(item: SkuSkkItem): Result<SkuSkkItem> {
+        require(item.pointTitle.trim().isNotEmpty()) { "Poin SKU/SKK tidak boleh kosong" }
+        return try {
+            val uid = requireUserId()
+            val cleanCat = if (item.category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
+            val cleanItem = item.copy(
+                userId = uid,
+                orderNo = item.orderNo.coerceIn(1L, 500L),
+                pointTitle = item.pointTitle.trim().take(500),
+                category = cleanCat
+            )
+            val idToken = getFirebaseIdToken(forceRefresh = false)
+            val projectId = getProjectId()
+            val databaseId = getDatabaseId()
+            if (cleanItem.id.isBlank()) {
+                val docRef = userDoc(uid).collection("skuSkkItems").document()
+                val created = cleanItem.copy(id = docRef.id)
+                if (idToken != null) {
+                    val fields = JSONObject().apply {
+                        put("userId", JSONObject().put("stringValue", uid))
+                        put("orderNo", JSONObject().put("integerValue", created.orderNo.toString()))
+                        put("pointTitle", JSONObject().put("stringValue", created.pointTitle))
+                        put("category", JSONObject().put("stringValue", created.category))
+                    }
+                    val writeObj = buildRestWriteObj(
+                        projectId = projectId,
+                        databaseId = databaseId,
+                        docRelativePath = docRef.path,
+                        fields = fields,
+                        serverTimestampFields = listOf("createdAt", "updatedAt")
+                    )
+                    commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(writeObj), idToken)
+                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
+                } else {
+                    withTimeout(12_000L) { docRef.set(created.toCreateMap(uid)).await() }
+                }
+                Result.success(created)
+            } else {
+                val docRef = userDoc(uid).collection("skuSkkItems").document(cleanItem.id)
+                if (idToken != null) {
+                    val fields = JSONObject().apply {
+                        put("orderNo", JSONObject().put("integerValue", cleanItem.orderNo.toString()))
+                        put("pointTitle", JSONObject().put("stringValue", cleanItem.pointTitle))
+                        put("category", JSONObject().put("stringValue", cleanItem.category))
+                    }
+                    val writeObj = buildRestWriteObj(
+                        projectId = projectId,
+                        databaseId = databaseId,
+                        docRelativePath = docRef.path,
+                        fields = fields,
+                        serverTimestampFields = listOf("updatedAt"),
+                        updateMaskFields = listOf("orderNo", "pointTitle", "category")
+                    )
+                    try {
+                        commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(writeObj), idToken)
+                    } catch (_: Exception) {
+                        val createFields = JSONObject().apply {
+                            put("userId", JSONObject().put("stringValue", uid))
+                            put("orderNo", JSONObject().put("integerValue", cleanItem.orderNo.toString()))
+                            put("pointTitle", JSONObject().put("stringValue", cleanItem.pointTitle))
+                            put("category", JSONObject().put("stringValue", cleanItem.category))
+                        }
+                        val createWrite = buildRestWriteObj(
+                            projectId = projectId,
+                            databaseId = databaseId,
+                            docRelativePath = docRef.path,
+                            fields = createFields,
+                            serverTimestampFields = listOf("createdAt", "updatedAt")
+                        )
+                        commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(createWrite), idToken)
+                    }
+                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
+                } else {
+                    withTimeout(12_000L) {
+                        try {
+                            docRef.update(cleanItem.toUpdateMap()).await()
+                        } catch (_: Exception) {
+                            docRef.set(cleanItem.toCreateMap(uid)).await()
+                        }
+                    }
+                }
+                Result.success(cleanItem)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/skuSkkItems")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSkuSkkItem(itemId: String): Result<Unit> {
+        val cleanId = itemId.trim()
+        if (cleanId.isBlank()) return Result.failure(IllegalArgumentException("ID poin SKU/SKK kosong"))
+        return try {
+            val uid = requireUserId()
+            val statusDocs = runCatching {
+                withTimeoutOrNull(5_000L) {
+                    userDoc(uid).collection("skuSkkStatuses")
+                        .whereEqualTo("itemId", cleanId)
+                        .get()
+                        .await()
+                        .documents
+                }
+            }.getOrNull().orEmpty()
+            val idToken = getFirebaseIdToken(forceRefresh = false)
+            if (idToken != null) {
+                val projectId = getProjectId()
+                val databaseId = getDatabaseId()
+                val writes = JSONArray().apply {
+                    statusDocs.forEach { d ->
+                        put(JSONObject().put("delete", restDocFullName(projectId, databaseId, d.reference.path)))
+                    }
+                    put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "users/$uid/skuSkkItems/$cleanId")))
+                }
+                commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
+            } else {
+                statusDocs.chunked(300).forEach { chunk ->
+                    val b = db.batch()
+                    chunk.forEach { b.delete(it.reference) }
+                    b.commit().await()
+                }
+                userDoc(uid).collection("skuSkkItems").document(cleanId).delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/skuSkkItems/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setStudentSkuSkkStatus(
+        memberId: String,
+        itemId: String,
+        passed: Boolean,
+        evaluatorName: String
+    ): Result<SkuSkkStatus> {
+        val cleanMemberId = memberId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val cleanItemId = itemId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        require(cleanMemberId.isNotBlank() && cleanItemId.isNotBlank()) { "Siswa dan poin SKU/SKK wajib valid." }
+        val statusDocId = "${cleanMemberId}_${cleanItemId}".take(128)
+        return try {
+            val uid = requireUserId()
+            val cleanEvaluator = evaluatorName.trim().take(120)
+            val status = SkuSkkStatus(
+                id = statusDocId,
+                userId = uid,
+                memberId = memberId.trim().take(128),
+                itemId = itemId.trim().take(128),
+                passed = passed,
+                evaluatorName = cleanEvaluator
+            )
+            val docRef = userDoc(uid).collection("skuSkkStatuses").document(statusDocId)
+            val idToken = getFirebaseIdToken(forceRefresh = false)
+            if (idToken != null) {
+                val projectId = getProjectId()
+                val databaseId = getDatabaseId()
+                val existing = runCatching {
+                    withTimeoutOrNull(2_500L) { docRef.get().await() }
+                }.getOrNull()
+                val canUpdate = existing?.exists() == true &&
+                    existing.getString("userId") == uid &&
+                    existing.getTimestamp("createdAt") != null
+                val writeObj = if (canUpdate) {
+                    val fields = JSONObject().apply {
+                        put("memberId", JSONObject().put("stringValue", status.memberId))
+                        put("itemId", JSONObject().put("stringValue", status.itemId))
+                        put("passed", JSONObject().put("booleanValue", status.passed))
+                        if (cleanEvaluator.isNotBlank()) {
+                            put("evaluatorName", JSONObject().put("stringValue", cleanEvaluator))
+                        }
+                    }
+                    val mask = buildList {
+                        add("memberId")
+                        add("itemId")
+                        add("passed")
+                        if (cleanEvaluator.isNotBlank()) add("evaluatorName")
+                    }
+                    buildRestWriteObj(
+                        projectId = projectId,
+                        databaseId = databaseId,
+                        docRelativePath = docRef.path,
+                        fields = fields,
+                        serverTimestampFields = listOf("updatedAt"),
+                        updateMaskFields = mask
+                    )
+                } else {
+                    val fields = JSONObject().apply {
+                        put("userId", JSONObject().put("stringValue", uid))
+                        put("memberId", JSONObject().put("stringValue", status.memberId))
+                        put("itemId", JSONObject().put("stringValue", status.itemId))
+                        put("passed", JSONObject().put("booleanValue", status.passed))
+                        if (cleanEvaluator.isNotBlank()) {
+                            put("evaluatorName", JSONObject().put("stringValue", cleanEvaluator))
+                        }
+                    }
+                    buildRestWriteObj(
+                        projectId = projectId,
+                        databaseId = databaseId,
+                        docRelativePath = docRef.path,
+                        fields = fields,
+                        serverTimestampFields = listOf("createdAt", "updatedAt")
+                    )
+                }
+                commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(writeObj), idToken)
+            } else {
+                withTimeout(12_000L) {
+                    try {
+                        docRef.update(status.toUpdateMap()).await()
+                    } catch (_: Exception) {
+                        docRef.set(status.toCreateMap(uid)).await()
+                    }
+                }
+            }
+            Result.success(status)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/skuSkkStatuses/$statusDocId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adjustSkuSkkRowCount(
+        targetCount: Int,
+        category: String = "SKU",
+        currentItems: List<SkuSkkItem>
+    ): Result<List<SkuSkkItem>> {
+        val safeTarget = targetCount.coerceIn(0, 100)
+        val cleanCat = if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
+        return try {
+            val uid = requireUserId()
+            val sorted = currentItems.sortedBy { it.orderNo }
+            val resultItems = sorted.toMutableList()
+            val idToken = getFirebaseIdToken(forceRefresh = false)
+            val projectId = getProjectId()
+            val databaseId = getDatabaseId()
+
+            if (safeTarget > sorted.size) {
+                val startNo = (sorted.maxOfOrNull { it.orderNo } ?: 0L).coerceAtLeast(sorted.size.toLong())
+                val toAddCount = safeTarget - sorted.size
+                val newDocs = (1..toAddCount).map { offset ->
+                    val nextNo = (startNo + offset).coerceIn(1L, 500L)
+                    val ref = userDoc(uid).collection("skuSkkItems").document()
+                    val item = SkuSkkItem(
+                        id = ref.id,
+                        userId = uid,
+                        orderNo = nextNo,
+                        pointTitle = "Poin $cleanCat No. $nextNo (ketuk untuk sunting)",
+                        category = cleanCat
+                    )
+                    ref to item
+                }
+                if (idToken != null) {
+                    newDocs.chunked(200).forEach { chunk ->
+                        val writes = JSONArray().apply {
+                            chunk.forEach { (ref, item) ->
+                                val fields = JSONObject().apply {
+                                    put("userId", JSONObject().put("stringValue", uid))
+                                    put("orderNo", JSONObject().put("integerValue", item.orderNo.toString()))
+                                    put("pointTitle", JSONObject().put("stringValue", item.pointTitle))
+                                    put("category", JSONObject().put("stringValue", item.category))
+                                }
+                                put(
+                                    buildRestWriteObj(
+                                        projectId = projectId,
+                                        databaseId = databaseId,
+                                        docRelativePath = ref.path,
+                                        fields = fields,
+                                        serverTimestampFields = listOf("createdAt", "updatedAt")
+                                    )
+                                )
+                            }
+                        }
+                        commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
+                    }
+                } else {
+                    newDocs.chunked(200).forEach { chunk ->
+                        val b = db.batch()
+                        chunk.forEach { (ref, item) -> b.set(ref, item.toCreateMap(uid)) }
+                        b.commit().await()
+                    }
+                }
+                resultItems.addAll(newDocs.map { it.second })
+            } else if (safeTarget < sorted.size) {
+                val toRemove = sorted.drop(safeTarget)
+                val allStatuses = runCatching {
+                    withTimeoutOrNull(5_000L) {
+                        userDoc(uid).collection("skuSkkStatuses").get().await().documents
+                    }
+                }.getOrNull().orEmpty()
+                val removeIds = toRemove.map { it.id }.toSet()
+                val matchingStatusRefs = allStatuses
+                    .filter { it.getString("itemId").orEmpty() in removeIds }
+                    .map { it.reference }
+
+                if (idToken != null) {
+                    val deletePaths = toRemove.map { "users/$uid/skuSkkItems/${it.id}" } +
+                        matchingStatusRefs.map { it.path }
+                    deletePaths.chunked(200).forEach { chunk ->
+                        val writes = JSONArray().apply {
+                            chunk.forEach { p ->
+                                put(JSONObject().put("delete", restDocFullName(projectId, databaseId, p)))
+                            }
+                        }
+                        commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
+                    }
+                } else {
+                    val deleteRefs = toRemove.map { userDoc(uid).collection("skuSkkItems").document(it.id) } +
+                        matchingStatusRefs
+                    deleteRefs.chunked(200).forEach { chunk ->
+                        val b = db.batch()
+                        chunk.forEach { b.delete(it) }
+                        b.commit().await()
+                    }
+                }
+                resultItems.subList(safeTarget, resultItems.size).clear()
+            }
+            Result.success(resultItems)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/skuSkkItems")
+            Result.failure(e)
+        }
+    }
+
     // Achievements
     suspend fun saveAchievement(achievement: Achievement): Result<Unit> {
         require(achievement.title.trim().length >= 2) { "Nama kejuaraan wajib diisi" }
@@ -2471,6 +3031,8 @@ class BaristamaRepository(
                     "quizAttempts",
                     "agendaEvents",
                     "assessments",
+                    "skuSkkItems",
+                    "skuSkkStatuses",
                     "achievements",
                     "galleryPhotos",
                     "announcements"
@@ -2519,28 +3081,28 @@ class BaristamaRepository(
         }
     }
 
-    private suspend fun getFirebaseIdToken(forceRefresh: Boolean = false): String? {
-        val user = auth.currentUser ?: return null
-        return runCatching {
-            withTimeout(12_000L) {
-                user.getIdToken(forceRefresh).await().token
-            }
-        }.getOrNull()?.takeIf { it.isNotBlank() }
-    }
+    private fun getProjectId(): String =
+        db.app.options.projectId?.trim().takeIf { !it.isNullOrBlank() }
+            ?: "gen-lang-client-0257992793"
 
-    private suspend fun commitFirestoreDocViaRest(
+    private fun getDatabaseId(): String =
+        runCatching { appContext?.getString(R.string.firestore_database_id)?.trim() }
+            .getOrNull()
+            .orEmpty()
+            .ifBlank { "ai-studio-android-baristam-f56e140f-00b9-4bcf-9b0c-655b3f6d5cd7" }
+
+    private fun restDocFullName(projectId: String, databaseId: String, docRelativePath: String): String =
+        "projects/$projectId/databases/$databaseId/documents/$docRelativePath"
+
+    private fun buildRestWriteObj(
         projectId: String,
         databaseId: String,
         docRelativePath: String,
         fields: JSONObject,
         serverTimestampFields: List<String>,
-        initialToken: String?
-    ): String? {
-        var token = initialToken ?: getFirebaseIdToken(forceRefresh = false)
-            ?: return null
-
-        val endpoint = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$databaseId/documents:commit"
-        val docFullName = "projects/$projectId/databases/$databaseId/documents/$docRelativePath"
+        updateMaskFields: List<String>? = null
+    ): JSONObject {
+        val docFullName = restDocFullName(projectId, databaseId, docRelativePath)
         val transforms = JSONArray().apply {
             serverTimestampFields.forEach { fieldName ->
                 put(
@@ -2550,19 +3112,82 @@ class BaristamaRepository(
                 )
             }
         }
-        val writeObj = JSONObject().apply {
+        return JSONObject().apply {
             put(
                 "update",
                 JSONObject()
                     .put("name", docFullName)
                     .put("fields", fields)
             )
+            if (!updateMaskFields.isNullOrEmpty()) {
+                put(
+                    "updateMask",
+                    JSONObject().put("fieldPaths", JSONArray(updateMaskFields))
+                )
+                put("currentDocument", JSONObject().put("exists", true))
+            }
             if (transforms.length() > 0) {
                 put("updateTransforms", transforms)
             }
         }
+    }
+
+    private fun buildStaffRestFields(
+        uid: String,
+        account: StaffAccount,
+        includeOwnerAndCreate: Boolean
+    ): JSONObject = JSONObject().apply {
+        if (includeOwnerAndCreate) {
+            put("userId", JSONObject().put("stringValue", uid))
+        }
+        put("username", JSONObject().put("stringValue", account.username.trim()))
+        put("pinCode", JSONObject().put("stringValue", account.pinCode.trim()))
+        put("fullName", JSONObject().put("stringValue", account.fullName.trim()))
+        put("role", JSONObject().put("stringValue", account.appRole.name))
+        if (account.linkedMemberId.isNotBlank() || !includeOwnerAndCreate) {
+            put("linkedMemberId", JSONObject().put("stringValue", account.linkedMemberId.trim()))
+        }
+        put("active", JSONObject().put("booleanValue", account.active))
+    }
+
+    private fun buildMemberLoginRestFields(
+        uid: String,
+        staffId: String,
+        account: StaffAccount,
+        includeHost: Boolean
+    ): JSONObject = JSONObject().apply {
+        if (includeHost) {
+            put("hostUserId", JSONObject().put("stringValue", uid))
+        }
+        put("staffId", JSONObject().put("stringValue", staffId))
+        put("username", JSONObject().put("stringValue", account.username.trim()))
+        put("fullName", JSONObject().put("stringValue", account.fullName.trim()))
+        put("role", JSONObject().put("stringValue", account.appRole.name))
+        put("linkedMemberId", JSONObject().put("stringValue", account.linkedMemberId.trim()))
+        put("active", JSONObject().put("booleanValue", account.active))
+    }
+
+    private suspend fun getFirebaseIdToken(forceRefresh: Boolean = false): String? {
+        val user = auth.currentUser ?: return null
+        return runCatching {
+            withTimeout(12_000L) {
+                user.getIdToken(forceRefresh).await().token
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun commitFirestoreWritesViaRest(
+        projectId: String,
+        databaseId: String,
+        writes: JSONArray,
+        initialToken: String?
+    ): String? {
+        var token = initialToken ?: getFirebaseIdToken(forceRefresh = false)
+            ?: return null
+
+        val endpoint = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$databaseId/documents:commit"
         val bodyBytes = JSONObject()
-            .put("writes", JSONArray().put(writeObj))
+            .put("writes", writes)
             .toString()
             .toByteArray(Charsets.UTF_8)
 
@@ -2571,15 +3196,15 @@ class BaristamaRepository(
         while (true) {
             coroutineContext.ensureActive()
             try {
-                val (statusCode, errorBody) = withTimeout(30_000L) {
+                val (statusCode, errorBody) = withTimeout(45_000L) {
                     withContext(Dispatchers.IO) {
                         coroutineContext.ensureActive()
                         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                             requestMethod = "POST"
                             doOutput = true
                             useCaches = false
-                            connectTimeout = 15_000
-                            readTimeout = 25_000
+                            connectTimeout = 20_000
+                            readTimeout = 40_000
                             setRequestProperty("Authorization", "Bearer $token")
                             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                             setRequestProperty("Accept", "application/json")
@@ -2654,6 +3279,28 @@ class BaristamaRepository(
         }
     }
 
+    private suspend fun commitFirestoreDocViaRest(
+        projectId: String,
+        databaseId: String,
+        docRelativePath: String,
+        fields: JSONObject,
+        serverTimestampFields: List<String>,
+        initialToken: String?
+    ): String? {
+        val writes = JSONArray().apply {
+            put(
+                buildRestWriteObj(
+                    projectId = projectId,
+                    databaseId = databaseId,
+                    docRelativePath = docRelativePath,
+                    fields = fields,
+                    serverTimestampFields = serverTimestampFields
+                )
+            )
+        }
+        return commitFirestoreWritesViaRest(projectId, databaseId, writes, initialToken)
+    }
+
     suspend fun uploadAppUpdateApk(
         context: Context,
         uri: Uri,
@@ -2666,13 +3313,13 @@ class BaristamaRepository(
         var createdUpdateRef: com.google.firebase.firestore.DocumentReference? = null
         try {
             val uid = requireUserId()
-            val rawChunkBytes = 150_000 // divisible by 3 -> 200,000 Base64 chars (< 650,000 rule limit)
+            val rawChunkBytes = 450_000 // divisible by 3 -> 600,000 Base64 chars (< 650,000 rule limit & < 1 MiB doc limit)
             val actualSize = inspectInfo.stagedFile?.takeIf { it.exists() }?.length() ?: inspectInfo.fileSizeBytes
             val totalChunks = ((actualSize + rawChunkBytes - 1L) / rawChunkBytes)
                 .toInt()
                 .coerceAtLeast(1)
-            require(totalChunks <= 900) {
-                "Ukuran APK terlalu besar (maksimal sekitar 115 MB)."
+            require(totalChunks <= 1200) {
+                "Ukuran APK terlalu besar (maksimal 500 MB)."
             }
 
             val updateId = "apk_${inspectInfo.versionCode}_${System.currentTimeMillis()}"
@@ -2772,7 +3419,7 @@ class BaristamaRepository(
                 stream.use { input ->
                     val buffer = ByteArray(rawChunkBytes)
                     var chunkIdx = 0
-                    val batchParallel = 2
+                    val batchParallel = 3
                     while (true) {
                         coroutineContext.ensureActive()
                         val chunkGroup = mutableListOf<Pair<Int, String>>()
@@ -3001,7 +3648,7 @@ class BaristamaRepository(
                 FileOutputStream(tempFile).use { fos ->
                     var downloaded = 0
                     val allIndices = (0 until totalChunks).toList()
-                    for (group in allIndices.chunked(4)) {
+                    for (group in allIndices.chunked(3)) {
                         coroutineContext.ensureActive()
                         val snaps = coroutineScope {
                             group.map { idx ->
@@ -3010,7 +3657,7 @@ class BaristamaRepository(
                                     while (true) {
                                         coroutineContext.ensureActive()
                                         try {
-                                            return@async withTimeout(25_000L) {
+                                            return@async withTimeout(35_000L) {
                                                 chunksCol.document(idx.toString()).get().await()
                                             }
                                         } catch (e: TimeoutCancellationException) {

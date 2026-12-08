@@ -1178,27 +1178,51 @@ test("appUpdates and APK chunks allow Admin upload/delete, student workspace rea
     unauthDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_14").collection("chunks").doc("114").get()
   );
 
-  // Also allow larger chunk count up to 900 chunks (150 KB chunks)
+  // Also allow larger chunk count up to 1200 chunks (450 KB chunks -> up to 540 MB)
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_15").set({
+    aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_16").set({
       userId: ALICE_UID,
-      updateId: "apk_15",
-      fileName: "Baristama-2.13.apk",
-      fileSizeBytes: 110000000,
-      versionCode: 15,
-      versionName: "2.13",
-      chunkCount: 740,
+      updateId: "apk_16",
+      fileName: "Baristama-2.14.apk",
+      fileSizeBytes: 520000000,
+      versionCode: 16,
+      versionName: "2.14",
+      chunkCount: 1156,
       createdAt: past,
       updatedAt: past,
     })
   );
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_15").collection("chunks").doc("739").set({
+    aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_16").collection("chunks").doc("1155").set({
       userId: ALICE_UID,
-      updateId: "apk_15",
-      chunkIndex: 739,
+      updateId: "apk_16",
+      chunkIndex: 1155,
       chunkData: "UEsDBBQAAAAIA",
       createdAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("appConfig").doc("main").update({
+      appApkFileName: "Baristama-2.14.apk",
+      appApkFileSizeBytes: 520000000,
+      appApkChunkCount: 1156,
+      appApkUpdateId: "apk_16",
+      studentAllowSkuSkk: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  // Exceeding 1200 chunks is still rejected by rules
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("appUpdates").doc("apk_bad").set({
+      userId: ALICE_UID,
+      updateId: "apk_bad",
+      fileName: "TooBig.apk",
+      fileSizeBytes: 550000000,
+      versionCode: 99,
+      versionName: "9.9",
+      chunkCount: 1201,
+      createdAt: past,
+      updatedAt: past,
     })
   );
 
@@ -1312,4 +1336,88 @@ test("staffAccounts and memberLogins allow full Admin edit lifecycle (username, 
       updatedAt: t2,
     })
   );
+});
+
+test("skuSkkItems and skuSkkStatuses support Admin table management and student read-only sync", async () => {
+  const aliceDb = authorizedAdminContext().firestore();
+  const bobDb = unauthorizedUserContext().firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = new Date(Date.now() - 8000);
+  const updated = new Date(Date.now() - 2000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Admin Gudep",
+      workspaceInitialized: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const itemRef = aliceDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_1");
+  await assertSucceeds(
+    itemRef.set({
+      userId: ALICE_UID,
+      orderNo: 1,
+      pointTitle: "Mampu melafalkan Dasa Darma Pramuka dengan lancar",
+      category: "SKU",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    itemRef.update({
+      orderNo: 2,
+      pointTitle: "Hafal Tri Satya dan Dasa Darma Pramuka",
+      category: "SKK",
+      updatedAt: updated,
+    })
+  );
+
+  const statusRef = aliceDb.collection("users").doc(ALICE_UID).collection("skuSkkStatuses").doc("mem1_sku_1");
+  await assertSucceeds(
+    statusRef.set({
+      userId: ALICE_UID,
+      memberId: "mem1",
+      itemId: "sku_1",
+      passed: true,
+      evaluatorName: "Kak Pembina",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    statusRef.update({
+      memberId: "mem1",
+      itemId: "sku_1",
+      passed: false,
+      evaluatorName: "Kak Pembina",
+      updatedAt: updated,
+    })
+  );
+
+  // Student PIN session (workspaceExists) can read SKU/SKK rows & per-student statuses
+  await assertSucceeds(
+    unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").get()
+  );
+  await assertSucceeds(
+    unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkStatuses").get()
+  );
+
+  // Students & unauthorized users cannot edit or delete SKU/SKK rows or statuses
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkStatuses").doc("mem1_sku_1").update({
+      passed: true,
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_1").delete()
+  );
+
+  await assertSucceeds(statusRef.delete());
+  await assertSucceeds(itemRef.delete());
 });

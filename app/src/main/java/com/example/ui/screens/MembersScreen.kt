@@ -702,7 +702,7 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                                 }
                             }
                         } else {
-                            items(staffAccounts, key = { it.id }) { acc ->
+                            items(staffAccounts, key = { it.id.ifBlank { "${it.username}_${it.pinCode}" } }) { acc ->
                                 val linked = allMembers.firstOrNull { it.id == acc.linkedMemberId }
                                 FadeInBlock {
                                 Card(
@@ -1295,12 +1295,12 @@ private fun MemberCardRow(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Key,
-                                    contentDescription = "Kelola Akun PIN",
+                                    contentDescription = "Edit atau Kelola Akun PIN",
                                     tint = if (linkedAccount != null) StatusHadir else primaryColor,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = if (linkedAccount != null) "PIN Aktif" else "Buat PIN",
+                                    text = if (linkedAccount != null) "Edit PIN" else "Buat PIN",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (linkedAccount != null) StatusHadir else primaryColor

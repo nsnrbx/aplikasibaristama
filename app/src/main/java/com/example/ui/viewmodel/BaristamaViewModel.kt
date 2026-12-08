@@ -26,6 +26,8 @@ import com.example.data.model.MemberAssessment
 import com.example.data.model.QuizAttempt
 import com.example.data.model.QuizQuestion
 import com.example.data.model.ScoutMember
+import com.example.data.model.SkuSkkItem
+import com.example.data.model.SkuSkkStatus
 import com.example.data.model.StaffAccount
 import com.example.data.model.UserPresence
 import com.example.util.ApkUpdateUtils
@@ -259,6 +261,18 @@ class BaristamaViewModel(
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.assessments },
         onSync = { snap, list -> snap.copy(assessments = list) }
+    )
+    val skuSkkItemsState = repository.observeSkuSkkItems(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+        tag = "daftar poin SKU & SKK",
+        allowOnlineRead = currentUserId.isNotBlank(),
+        cacheSelector = { it.skuSkkItems },
+        onSync = { snap, list -> snap.copy(skuSkkItems = list) }
+    )
+    val skuSkkStatusesState = repository.observeSkuSkkStatuses(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+        tag = "status kelulusan SKU & SKK",
+        allowOnlineRead = currentUserId.isNotBlank(),
+        cacheSelector = { it.skuSkkStatuses },
+        onSync = { snap, list -> snap.copy(skuSkkStatuses = list) }
     )
     val achievementsState = repository.observeAchievements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "prestasi",
@@ -792,7 +806,8 @@ class BaristamaViewModel(
                         )
                 },
                 records = snap.records.filterNot { it.memberId == id },
-                assessments = snap.assessments.filterNot { it.memberId == id }
+                assessments = snap.assessments.filterNot { it.memberId == id },
+                skuSkkStatuses = snap.skuSkkStatuses.filterNot { it.memberId == id }
             )
         }
         runMutation("Data anggota, presensi, dan akun PIN terkait berhasil dihapus") {
@@ -1467,6 +1482,163 @@ class BaristamaViewModel(
 
     fun deleteAssessment(id: String) =
         runMutation("Penilaian dihapus") { repository.deleteAssessment(id) }
+
+    fun saveSkuSkkItem(item: SkuSkkItem) {
+        if (currentUserId.isBlank() || isMemberPinSession) {
+            _feedbackMessage.value = "Hanya Admin/Pembina yang dapat mengubah tabel SKU & SKK."
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.saveSkuSkkItem(item)
+                    .onSuccess { saved ->
+                        updatePortalSnapshot { snap ->
+                            val updated = snap.skuSkkItems.filterNot { it.id == saved.id || it.id.isBlank() } + saved
+                            snap.copy(skuSkkItems = updated.sortedBy { it.orderNo })
+                        }
+                        _feedbackMessage.value = if (item.id.isBlank()) {
+                            "Poin ${saved.category} No. ${saved.orderNo} ditambahkan!"
+                        } else {
+                            "Poin ${saved.category} No. ${saved.orderNo} diperbarui!"
+                        }
+                    }
+                    .onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan poin SKU & SKK."
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteSkuSkkItem(itemId: String) {
+        if (currentUserId.isBlank() || isMemberPinSession) return
+        updatePortalSnapshot { snap ->
+            snap.copy(
+                skuSkkItems = snap.skuSkkItems.filterNot { it.id == itemId },
+                skuSkkStatuses = snap.skuSkkStatuses.filterNot { it.itemId == itemId }
+            )
+        }
+        runMutation("Baris poin SKU & SKK dihapus") {
+            repository.deleteSkuSkkItem(itemId)
+        }
+    }
+
+    fun adjustSkuSkkRowCount(targetCount: Int, category: String = "SKU") {
+        if (currentUserId.isBlank() || isMemberPinSession) {
+            _feedbackMessage.value = "Hanya Admin/Pembina yang dapat mengatur jumlah baris tabel."
+            return
+        }
+        val currentItems = (skuSkkItemsState.value as? UiState.Success)?.data
+            ?: _cachedSnapshot.value.skuSkkItems
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.adjustSkuSkkRowCount(
+                    targetCount = targetCount,
+                    category = category,
+                    currentItems = currentItems
+                ).onSuccess { newList ->
+                    val newIds = newList.map { it.id }.toSet()
+                    updatePortalSnapshot { snap ->
+                        snap.copy(
+                            skuSkkItems = newList.sortedBy { it.orderNo },
+                            skuSkkStatuses = snap.skuSkkStatuses.filter { it.itemId in newIds }
+                        )
+                    }
+                    _feedbackMessage.value = "Jumlah baris tabel disetel menjadi ${newList.size} nomor!"
+                }.onFailure { err ->
+                    _feedbackMessage.value = err.localizedMessage ?: "Gagal menyesuaikan jumlah nomor tabel."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun setStudentSkuSkkStatus(memberId: String, itemId: String, passed: Boolean) {
+        if (currentUserId.isBlank() || isMemberPinSession) {
+            _feedbackMessage.value = "Hanya Admin/Pembina yang dapat memvalidasi kelulusan SKU & SKK."
+            return
+        }
+        val cleanMemberId = memberId.trim()
+        val cleanItemId = itemId.trim()
+        if (cleanMemberId.isBlank() || cleanItemId.isBlank()) return
+        val statusId = "${cleanMemberId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")}_${cleanItemId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")}".take(128)
+        val evaluator = _activePortalName.value.ifBlank { userDisplayName.ifBlank { "Admin" } }
+
+        // Optimistic update so dot selection responds smoothly at 120Hz
+        val optimistic = SkuSkkStatus(
+            id = statusId,
+            userId = currentUserId,
+            memberId = cleanMemberId,
+            itemId = cleanItemId,
+            passed = passed,
+            evaluatorName = evaluator
+        )
+        updatePortalSnapshot { snap ->
+            val rest = snap.skuSkkStatuses.filterNot {
+                it.id == statusId || (it.memberId == cleanMemberId && it.itemId == cleanItemId)
+            }
+            snap.copy(skuSkkStatuses = rest + optimistic)
+        }
+
+        viewModelScope.launch {
+            repository.setStudentSkuSkkStatus(
+                memberId = cleanMemberId,
+                itemId = cleanItemId,
+                passed = passed,
+                evaluatorName = evaluator
+            ).onSuccess { saved ->
+                updatePortalSnapshot { snap ->
+                    val rest = snap.skuSkkStatuses.filterNot {
+                        it.id == saved.id || (it.memberId == saved.memberId && it.itemId == saved.itemId)
+                    }
+                    snap.copy(skuSkkStatuses = rest + saved)
+                }
+            }.onFailure { err ->
+                _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan validasi SKU & SKK."
+            }
+        }
+    }
+
+    fun seedDefaultSkuSkkRows() {
+        if (currentUserId.isBlank() || isMemberPinSession) return
+        val currentItems = (skuSkkItemsState.value as? UiState.Success)?.data
+            ?: _cachedSnapshot.value.skuSkkItems
+        if (currentItems.isNotEmpty()) {
+            _feedbackMessage.value = "Tabel sudah memiliki ${currentItems.size} poin."
+            return
+        }
+        val defaults = listOf(
+            SkuSkkItem(orderNo = 1, category = "SKU", pointTitle = "Taat menjalankan ibadah sesuai agama dan kepercayaannya"),
+            SkuSkkItem(orderNo = 2, category = "SKU", pointTitle = "Mengetahui serta mempraktikkan Tri Satya dan Dasa Darma"),
+            SkuSkkItem(orderNo = 3, category = "SKU", pointTitle = "Mampu melaksanakan baris-berbaris (PBB) dasar dengan benar"),
+            SkuSkkItem(orderNo = 4, category = "SKU", pointTitle = "Mampu membuat simpul mati, hidup, anyam, pangkal, dan jangkar"),
+            SkuSkkItem(orderNo = 5, category = "SKU", pointTitle = "Memahami arti lambang Gerakan Pramuka dan sejarah kepanduan"),
+            SkuSkkItem(orderNo = 6, category = "SKK", pointTitle = "SKK Pertolongan Pertama Pada Kecelakaan (P3K) tingkat Purwa"),
+            SkuSkkItem(orderNo = 7, category = "SKK", pointTitle = "SKK Pengatur Rumah / Kerapian & Kemandirian Pribadi"),
+            SkuSkkItem(orderNo = 8, category = "SKK", pointTitle = "SKK Juru Kebun & Pelestarian Lingkungan Hidup")
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val createdList = mutableListOf<SkuSkkItem>()
+                defaults.forEach { sample ->
+                    repository.saveSkuSkkItem(sample).onSuccess { createdList += it }
+                }
+                if (createdList.isNotEmpty()) {
+                    updatePortalSnapshot { snap ->
+                        snap.copy(skuSkkItems = createdList.sortedBy { it.orderNo })
+                    }
+                    _feedbackMessage.value = "${createdList.size} contoh poin SKU & SKK berhasil dibuat!"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
 
     fun saveAchievement(achievement: Achievement) =
         runMutation("Prestasi berhasil disimpan") { repository.saveAchievement(achievement) }

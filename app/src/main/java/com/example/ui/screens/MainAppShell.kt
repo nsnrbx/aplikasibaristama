@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FactCheck
@@ -133,6 +134,7 @@ fun navIconFor(menu: NavMenu): ImageVector = when (menu) {
     NavMenu.QUIZ -> Icons.Rounded.Quiz
     NavMenu.AGENDA -> Icons.Rounded.CalendarMonth
     NavMenu.ASSESSMENT -> Icons.Rounded.Badge
+    NavMenu.SKU_SKK -> Icons.Rounded.Checklist
     NavMenu.ACHIEVEMENTS -> Icons.Rounded.EmojiEvents
     NavMenu.ADMINISTRATION -> Icons.Rounded.FolderShared
     NavMenu.INVENTORY -> Icons.Rounded.Inventory2
@@ -226,6 +228,7 @@ fun MainAppShell(
                 if (appConfig.studentAllowQuiz) add(NavMenu.QUIZ)
                 if (appConfig.studentAllowAgenda) add(NavMenu.AGENDA)
                 if (appConfig.studentAllowAssessment) add(NavMenu.ASSESSMENT)
+                if (appConfig.studentAllowSkuSkk) add(NavMenu.SKU_SKK)
                 if (appConfig.studentAllowAchievements) add(NavMenu.ACHIEVEMENTS)
                 if (appConfig.studentAllowGallery) add(NavMenu.GALLERY)
                 add(NavMenu.PROFILE)
@@ -617,6 +620,7 @@ fun MainAppShell(
                                     NavMenu.QUIZ -> QuizScreen(viewModel = viewModel)
                                     NavMenu.AGENDA -> AgendaScreen(viewModel = viewModel)
                                     NavMenu.ASSESSMENT -> AssessmentScreen(viewModel = viewModel)
+                                    NavMenu.SKU_SKK -> SkuSkkScreen(viewModel = viewModel)
                                     NavMenu.ACHIEVEMENTS -> AchievementsScreen(viewModel = viewModel)
                                     NavMenu.ADMINISTRATION -> AdministrationScreen(viewModel = viewModel)
                                     NavMenu.INVENTORY -> InventoryScreen(viewModel = viewModel)

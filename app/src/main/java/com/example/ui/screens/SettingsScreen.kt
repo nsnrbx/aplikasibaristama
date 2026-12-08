@@ -956,6 +956,7 @@ private fun AppCustomizerPanel(
     var allowQuiz by remember(current) { mutableStateOf(current.studentAllowQuiz) }
     var allowAgenda by remember(current) { mutableStateOf(current.studentAllowAgenda) }
     var allowAssessment by remember(current) { mutableStateOf(current.studentAllowAssessment) }
+    var allowSkuSkk by remember(current) { mutableStateOf(current.studentAllowSkuSkk) }
     var allowAchievements by remember(current) { mutableStateOf(current.studentAllowAchievements) }
     var allowGallery by remember(current) { mutableStateOf(current.studentAllowGallery) }
     var allowQrCard by remember(current) { mutableStateOf(current.studentAllowQrCard) }
@@ -993,6 +994,7 @@ private fun AppCustomizerPanel(
         allowQuiz = current.studentAllowQuiz
         allowAgenda = current.studentAllowAgenda
         allowAssessment = current.studentAllowAssessment
+        allowSkuSkk = current.studentAllowSkuSkk
         allowAchievements = current.studentAllowAchievements
         allowGallery = current.studentAllowGallery
         allowQrCard = current.studentAllowQrCard
@@ -1285,6 +1287,7 @@ private fun AppCustomizerPanel(
                 ToggleConfigRow("Kuis & Evaluasi", allowQuiz) { allowQuiz = it }
                 ToggleConfigRow("Agenda Kegiatan", allowAgenda) { allowAgenda = it }
                 ToggleConfigRow("Lihat Penilaian Pribadi", allowAssessment) { allowAssessment = it }
+                ToggleConfigRow("Tabel SKU & SKK", allowSkuSkk) { allowSkuSkk = it }
                 ToggleConfigRow("Lihat Prestasi Gudep", allowAchievements) { allowAchievements = it }
                 ToggleConfigRow("Galeri Dokumentasi", allowGallery) { allowGallery = it }
                 ToggleConfigRow("Kartu Anggota Digital & QR", allowQrCard) { allowQrCard = it }
@@ -1549,6 +1552,7 @@ private fun AppCustomizerPanel(
                         studentAllowQuiz = allowQuiz,
                         studentAllowAgenda = allowAgenda,
                         studentAllowAssessment = allowAssessment,
+                        studentAllowSkuSkk = allowSkuSkk,
                         studentAllowAchievements = allowAchievements,
                         studentAllowGallery = allowGallery,
                         studentAllowQrCard = allowQrCard,

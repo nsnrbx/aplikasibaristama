@@ -16,6 +16,8 @@ import com.example.data.model.MemberAssessment
 import com.example.data.model.QuizAttempt
 import com.example.data.model.QuizQuestion
 import com.example.data.model.ScoutMember
+import com.example.data.model.SkuSkkItem
+import com.example.data.model.SkuSkkStatus
 import com.example.data.model.StaffAccount
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +35,8 @@ data class CachedPortalSnapshot(
     val quizAttempts: List<QuizAttempt> = emptyList(),
     val agendaEvents: List<AgendaEvent> = emptyList(),
     val assessments: List<MemberAssessment> = emptyList(),
+    val skuSkkItems: List<SkuSkkItem> = emptyList(),
+    val skuSkkStatuses: List<SkuSkkStatus> = emptyList(),
     val achievements: List<Achievement> = emptyList(),
     val inventoryItems: List<InventoryItem> = emptyList(),
     val inventoryTransactions: List<InventoryTransaction> = emptyList(),
@@ -71,6 +75,8 @@ class LocalPortalCache(context: Context) {
                 quizAttempts = root.optJSONArray("quizAttempts").toAttemptList(),
                 agendaEvents = root.optJSONArray("agendaEvents").toAgendaList(),
                 assessments = root.optJSONArray("assessments").toAssessmentList(),
+                skuSkkItems = root.optJSONArray("skuSkkItems").toSkuSkkItemList(),
+                skuSkkStatuses = root.optJSONArray("skuSkkStatuses").toSkuSkkStatusList(),
                 achievements = root.optJSONArray("achievements").toAchievementList(),
                 inventoryItems = root.optJSONArray("inventoryItems").toInventoryList(),
                 inventoryTransactions = root.optJSONArray("inventoryTransactions").toTxList(),
@@ -227,6 +233,29 @@ class LocalPortalCache(context: Context) {
                             put("averageScore", a.averageScore)
                             put("coachNotes", a.coachNotes)
                             put("evaluatorName", a.evaluatorName)
+                        })
+                    }
+                })
+                put("skuSkkItems", JSONArray().apply {
+                    snapshot.skuSkkItems.forEach { s ->
+                        put(JSONObject().apply {
+                            put("id", s.id)
+                            put("userId", s.userId)
+                            put("orderNo", s.orderNo)
+                            put("pointTitle", s.pointTitle)
+                            put("category", s.category)
+                        })
+                    }
+                })
+                put("skuSkkStatuses", JSONArray().apply {
+                    snapshot.skuSkkStatuses.forEach { st ->
+                        put(JSONObject().apply {
+                            put("id", st.id)
+                            put("userId", st.userId)
+                            put("memberId", st.memberId)
+                            put("itemId", st.itemId)
+                            put("passed", st.passed)
+                            put("evaluatorName", st.evaluatorName)
                         })
                     }
                 })
@@ -722,6 +751,7 @@ private fun BaristamaAppConfig.toJsonObject(): JSONObject = JSONObject().apply {
     put("studentAllowQuiz", studentAllowQuiz)
     put("studentAllowAgenda", studentAllowAgenda)
     put("studentAllowAssessment", studentAllowAssessment)
+    put("studentAllowSkuSkk", studentAllowSkuSkk)
     put("studentAllowAchievements", studentAllowAchievements)
     put("studentAllowGallery", studentAllowGallery)
     put("studentAllowQrCard", studentAllowQrCard)
@@ -774,6 +804,7 @@ private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
         studentAllowQuiz = optBoolean("studentAllowQuiz", true),
         studentAllowAgenda = optBoolean("studentAllowAgenda", true),
         studentAllowAssessment = optBoolean("studentAllowAssessment", true),
+        studentAllowSkuSkk = optBoolean("studentAllowSkuSkk", true),
         studentAllowAchievements = optBoolean("studentAllowAchievements", true),
         studentAllowGallery = optBoolean("studentAllowGallery", true),
         studentAllowQrCard = optBoolean("studentAllowQrCard", true),
@@ -790,4 +821,33 @@ private fun JSONObject?.toAppConfig(): BaristamaAppConfig {
         appApkChunkCount = optLong("appApkChunkCount", 0L).coerceAtLeast(0L),
         appApkUpdateId = optString("appApkUpdateId", "")
     )
+}
+
+private fun JSONArray?.toSkuSkkItemList(): List<SkuSkkItem> {
+    if (this == null) return emptyList()
+    return List(length()) { i ->
+        val o = getJSONObject(i)
+        SkuSkkItem(
+            id = o.optString("id"),
+            userId = o.optString("userId"),
+            orderNo = o.optLong("orderNo", (i + 1).toLong()).coerceAtLeast(1L),
+            pointTitle = o.optString("pointTitle"),
+            category = o.optString("category", "SKU").ifBlank { "SKU" }
+        )
+    }
+}
+
+private fun JSONArray?.toSkuSkkStatusList(): List<SkuSkkStatus> {
+    if (this == null) return emptyList()
+    return List(length()) { i ->
+        val o = getJSONObject(i)
+        SkuSkkStatus(
+            id = o.optString("id"),
+            userId = o.optString("userId"),
+            memberId = o.optString("memberId"),
+            itemId = o.optString("itemId"),
+            passed = o.optBoolean("passed", false),
+            evaluatorName = o.optString("evaluatorName")
+        )
+    }
 }

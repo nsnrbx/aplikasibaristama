@@ -316,6 +316,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "fullName", "online", "lastActiveAt", "updatedAt"]
+    },
+    "SkuSkkItem": {
+      "title": "SkuSkkItem",
+      "description": "SKU & SKK table row item configured by Admin",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "orderNo": { "type": "integer" },
+        "pointTitle": { "type": "string" },
+        "category": { "type": "string", "enum": ["SKU", "SKK"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "orderNo", "pointTitle", "createdAt", "updatedAt"]
+    },
+    "SkuSkkStatus": {
+      "title": "SkuSkkStatus",
+      "description": "Per-student pass/fail validation for each SKU & SKK item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "passed": { "type": "boolean" },
+        "evaluatorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberId", "itemId", "passed", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -390,6 +419,14 @@
     "/users/{userId}/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },
       "description": "Coach announcements"
+    },
+    "/users/{userId}/skuSkkItems/{itemId}": {
+      "schema": { "$ref": "#/entities/SkuSkkItem" },
+      "description": "Admin-editable SKU & SKK point list"
+    },
+    "/users/{userId}/skuSkkStatuses/{statusId}": {
+      "schema": { "$ref": "#/entities/SkuSkkStatus" },
+      "description": "Per-student SKU & SKK graduation status synchronized with student accounts"
     }
   }
 }

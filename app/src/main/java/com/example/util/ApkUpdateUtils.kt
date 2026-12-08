@@ -36,7 +36,7 @@ sealed interface ApkInstallLaunchResult {
 object ApkUpdateUtils {
     private const val APK_UPDATES_DIR = "apk_updates"
     private const val TEMP_INSPECT_FILE = "inspect_upload.apk"
-    const val MAX_APK_BYTES = 115L * 1024L * 1024L // 115 MB limit (<= 900 chunks x 150 KB)
+    const val MAX_APK_BYTES = 500L * 1024L * 1024L // 500 MB limit (<= 1200 chunks x 450 KB)
 
     fun getUpdatesCacheDir(context: Context): File =
         File(context.cacheDir, APK_UPDATES_DIR).apply { mkdirs() }
@@ -95,7 +95,7 @@ object ApkUpdateUtils {
                         if (read <= 0) break
                         total += read
                         require(total <= MAX_APK_BYTES) {
-                            "Ukuran file APK melebihi batas maksimal 115 MB."
+                            "Ukuran file APK melebihi batas maksimal 500 MB."
                         }
                         output.write(buffer, 0, read)
                         if (onCopyProgress != null && total - lastReportBytes >= 512L * 1024L) {
