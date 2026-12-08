@@ -435,9 +435,7 @@ fun SettingsScreen(
 
         AnimatedContent(
             targetState = if (isAdminOwner) adminTabIndex else -1,
-            transitionSpec = {
-                fadeIn(tween(480)) togetherWith fadeOut(tween(220))
-            },
+            transitionSpec = com.example.ui.components.baristamaSmoothFadeTransition(),
             label = "settings_subtab_fade"
         ) { currentTab ->
         LazyColumn(

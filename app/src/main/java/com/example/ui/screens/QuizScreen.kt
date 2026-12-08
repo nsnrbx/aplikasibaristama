@@ -314,9 +314,7 @@ fun QuizScreen(viewModel: BaristamaViewModel) {
 
                 AnimatedContent(
                     targetState = setupTab,
-                    transitionSpec = {
-                        fadeIn(tween(480)) togetherWith fadeOut(tween(220))
-                    },
+                    transitionSpec = com.example.ui.components.baristamaSmoothFadeTransition(),
                     label = "quiz_setup_tab_fade"
                 ) { currentTab ->
                 when (currentTab) {

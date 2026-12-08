@@ -77,9 +77,7 @@ import com.example.R
 import com.example.data.model.AgendaEvent
 import com.example.data.model.AppRole
 import com.example.data.model.BaristamaAppConfig
-import com.example.ui.components.CategoryTabsEditorDialog
 import com.example.ui.components.DeleteConfirmDialog
-import com.example.ui.components.EditableCategoryTabSection
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FadeInBlock
 import com.example.ui.components.SectionHeader
@@ -121,22 +119,13 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
         .sortedBy { DateUtils.toSortableKey(it.date) }
 
     val agendaCategories = appConfig.resolvedAgendaCategories
-    var categoryFilter by remember { mutableStateOf("Semua") }
     var selectedDay by remember { mutableStateOf<Int?>(null) }
     var showMonthYearPicker by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<AgendaEvent?>(null) }
     var showFormDialog by remember { mutableStateOf(false) }
-    var showEditTabsDialog by remember { mutableStateOf(false) }
     var pendingDeleteEvent by remember { mutableStateOf<AgendaEvent?>(null) }
 
     val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
-    val canEditTabs = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
-
-    LaunchedEffect(agendaCategories) {
-        if (categoryFilter != "Semua" && categoryFilter !in agendaCategories) {
-            categoryFilter = "Semua"
-        }
-    }
 
     val (todayYear, todayMonth, todayDay) = remember {
         val now = Calendar.getInstance()
@@ -174,13 +163,11 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
         }.toSet()
     }
 
-    val filtered = remember(events, categoryFilter, selectedDay, calYear, calMonth) {
+    val filtered = remember(events, selectedDay, calYear, calMonth) {
         events.filter { ev ->
-            val matchCat = categoryFilter == "Semua" || ev.category.equals(categoryFilter, ignoreCase = true)
-            val matchPeriod = selectedDay == null || DateUtils.parseParts(ev.date)?.let {
+            selectedDay == null || DateUtils.parseParts(ev.date)?.let {
                 it.first == calYear && it.second == calMonth && it.third == selectedDay
             } == true
-            matchCat && matchPeriod
         }
     }
 
@@ -527,43 +514,22 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
                             }
                         }
 
-            item {
-                FadeInBlock(delayMillis = 90) {
-                    EditableCategoryTabSection(
-                        title = "Kelompok Agenda Kegiatan",
-                        categories = agendaCategories,
-                        selectedCategory = categoryFilter,
-                        canEditTabs = canEditTabs,
-                        onSelectCategory = { categoryFilter = it },
-                        onEditTabsClick = { showEditTabsDialog = true }
-                    )
-                }
-            }
-
-            item {
-                FadeInBlock(delayMillis = 120) {
-                    SectionHeader(
-                        title = if (selectedDay != null) {
-                            "Agenda $selectedDay $monthFullLabel"
-                        } else {
-                            "Daftar Agenda Kegiatan (${filtered.size})"
-                        },
-                        subtitle = if (selectedDay != null) {
-                            "${filtered.size} kegiatan ditemukan"
-                        } else {
-                            "Semua jadwal kegiatan tercatat"
-                        },
-                        trailing = if (selectedDay != null) {
-                            {
+            if (selectedDay != null) {
+                item {
+                    FadeInBlock(delayMillis = 90) {
+                        SectionHeader(
+                            title = "Agenda $selectedDay $monthFullLabel",
+                            subtitle = "${filtered.size} kegiatan ditemukan",
+                            trailing = {
                                 TextButton(
                                     onClick = { selectedDay = null },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
-                                    Text("Tampilkan Semua")
+                                    Text("Semua Tanggal")
                                 }
                             }
-                        } else null
-                    )
+                        )
+                    }
                 }
             }
 
@@ -865,21 +831,6 @@ fun AgendaScreen(viewModel: BaristamaViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { showFormDialog = false }) { Text("Batal") }
-            }
-        )
-    }
-
-    if (showEditTabsDialog && canEditTabs) {
-        CategoryTabsEditorDialog(
-            title = "Sunting Pengelompokan Agenda",
-            subtitle = "Ubah nama, tambah, atau hapus sub judul kelompok kegiatan pramuka.",
-            currentCategories = agendaCategories,
-            defaultCategories = BaristamaAppConfig.DEFAULT_AGENDA_CATEGORIES,
-            onDismiss = { showEditTabsDialog = false },
-            onSave = { newCats, renames ->
-                renames[categoryFilter]?.let { categoryFilter = it }
-                viewModel.updateCategoryTabs("AGENDA", newCats, renames)
-                showEditTabsDialog = false
             }
         )
     }

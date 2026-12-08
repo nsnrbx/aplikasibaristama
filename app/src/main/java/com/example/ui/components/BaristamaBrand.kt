@@ -1,12 +1,17 @@
 package com.example.ui.components
 
 import android.net.Uri
-import android.util.Base64
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -81,13 +86,33 @@ import com.example.ui.theme.StatusSakit
 import com.example.ui.theme.StatusSakitContainer
 import java.io.File
 
+import androidx.compose.runtime.remember
+
+class DataUriModel(
+    val key: String,
+    val base64Payload: String,
+    val mimeType: String = "image/jpeg"
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is DataUriModel && other.key == key)
+
+    override fun hashCode(): Int = key.hashCode()
+}
+
 fun decodePhotoModel(raw: String): Any? {
     val clean = raw.trim()
     if (clean.isBlank()) return null
     if (clean.startsWith("data:image", ignoreCase = true)) {
+        val header = clean.substringBefore("base64,", "")
         val b64 = clean.substringAfter("base64,", "")
         if (b64.isNotBlank()) {
-            return runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+            val mimeType = header
+                .removePrefix("data:")
+                .substringBefore(';')
+                .trim()
+                .ifBlank { "image/jpeg" }
+            val cacheKey = "b64_${b64.length}_${b64.hashCode()}_${b64.take(12)}_${b64.takeLast(12)}"
+            return DataUriModel(key = cacheKey, base64Payload = b64, mimeType = mimeType)
         }
     }
     if (clean.startsWith("http://", ignoreCase = true) ||
@@ -132,12 +157,12 @@ fun BaristamaSegmentedTabs(
                 val selected = index == selectedIndex
                 val bgColor by animateColorAsState(
                     targetValue = if (selected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
-                    animationSpec = spring(),
+                    animationSpec = tween(180),
                     label = "pill_tab_bg"
                 )
                 val fgColor by animateColorAsState(
                     targetValue = if (selected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = spring(),
+                    animationSpec = tween(180),
                     label = "pill_tab_fg"
                 )
                 Surface(
@@ -201,12 +226,12 @@ fun BaristamaScrollableTabs(
             val selected = index == selectedIndex
             val chipBg by animateColorAsState(
                 targetValue = if (selected) primaryColor else MaterialTheme.colorScheme.surfaceContainerLowest,
-                animationSpec = spring(),
+                animationSpec = tween(160),
                 label = "scroll_pill_bg"
             )
             val chipFg by animateColorAsState(
                 targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                animationSpec = spring(),
+                animationSpec = tween(160),
                 label = "scroll_pill_fg"
             )
             Surface(
@@ -273,7 +298,7 @@ fun BaristamaFlowTabs(
                     selected -> primaryColor
                     else -> MaterialTheme.colorScheme.surfaceContainerLow
                 },
-                animationSpec = spring(),
+                animationSpec = tween(160),
                 label = "flow_pill_bg"
             )
             val chipFg by animateColorAsState(
@@ -282,7 +307,7 @@ fun BaristamaFlowTabs(
                     selected -> MaterialTheme.colorScheme.onPrimary
                     else -> MaterialTheme.colorScheme.onSurface
                 },
-                animationSpec = spring(),
+                animationSpec = tween(160),
                 label = "flow_pill_fg"
             )
             Surface(
@@ -338,7 +363,9 @@ fun BaristamaEmblem(
         color = Color(0xFFE9E9E9),
         border = BorderStroke(1.5.dp, ScoutGold)
     ) {
-        val logoModel = decodePhotoModel(config.customLogoUri)
+        val logoModel = remember(config.customLogoUri) {
+            decodePhotoModel(config.customLogoUri)
+        }
         if (logoModel != null) {
             AsyncImage(
                 model = logoModel,
@@ -667,11 +694,11 @@ fun DeleteConfirmDialog(
 fun FadeInBlock(
     modifier: Modifier = Modifier,
     delayMillis: Int = 0,
-    durationMillis: Int = 540,
-    offsetYDp: Dp = 14.dp,
+    durationMillis: Int = 440,
+    offsetYDp: Dp = 10.dp,
     content: @Composable () -> Unit
 ) {
-    val progress = androidx.compose.runtime.remember { Animatable(0f) }
+    val progress = remember { Animatable(0f) }
     val offsetPx = with(LocalDensity.current) { offsetYDp.toPx() }
     LaunchedEffect(Unit) {
         if (delayMillis > 0) delay(delayMillis.toLong())
@@ -679,7 +706,7 @@ fun FadeInBlock(
             targetValue = 1f,
             animationSpec = tween(
                 durationMillis = durationMillis,
-                easing = androidx.compose.animation.core.CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
             )
         )
     }
@@ -692,6 +719,20 @@ fun FadeInBlock(
     ) {
         content()
     }
+}
+
+fun <S> baristamaSmoothFadeTransition(): AnimatedContentTransitionScope<S>.() -> ContentTransform = {
+    (fadeIn(
+        animationSpec = tween(
+            durationMillis = 360,
+            delayMillis = 60,
+            easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+        )
+    ) togetherWith fadeOut(
+        animationSpec = tween(durationMillis = 60)
+    )).using(
+        SizeTransform(clip = false) { _, _ -> snap() }
+    )
 }
 
 

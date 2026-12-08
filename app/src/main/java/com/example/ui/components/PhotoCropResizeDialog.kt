@@ -653,6 +653,10 @@ private fun decodeSampledOrientedBitmap(context: Context, sourceModel: Any, maxD
         when (sourceModel) {
             is Bitmap -> ensureSoftwareArgb8888(sourceModel)
             is ByteArray -> decodeBitmapBytes(sourceModel, maxDim)
+            is DataUriModel -> {
+                val bytes = Base64.decode(sourceModel.base64Payload, Base64.DEFAULT)
+                decodeBitmapBytes(bytes, maxDim)
+            }
             is Uri -> decodeBitmapFromUri(context, sourceModel, maxDim)
             is File -> decodeBitmapFromUri(context, Uri.fromFile(sourceModel), maxDim)
             is String -> {

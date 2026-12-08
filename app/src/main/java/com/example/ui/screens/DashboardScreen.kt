@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -148,29 +145,37 @@ fun DashboardScreen(
             else -> sessions
         }
     }
-    val validSessionIds = filteredSessions.map { it.id }.toSet()
-    val filteredRecords = records.filter { it.sessionId in validSessionIds }
+    val validSessionIds = remember(filteredSessions) { filteredSessions.map { it.id }.toSet() }
+    val filteredRecords = remember(records, validSessionIds) { records.filter { it.sessionId in validSessionIds } }
 
     val totalMembers = activeMembers.size
-    val putraCount = activeMembers.count { it.gender == "Putra" }
-    val putriCount = activeMembers.count { it.gender == "Putri" }
-    val meongCount = activeMembers.count {
-        it.regu.equals(appConfig.reguPutraName, ignoreCase = true) || it.gender == "Putra"
+    val putraCount = remember(activeMembers) { activeMembers.count { it.gender == "Putra" } }
+    val putriCount = remember(activeMembers) { activeMembers.count { it.gender == "Putri" } }
+    val meongCount = remember(activeMembers, appConfig.reguPutraName) {
+        activeMembers.count {
+            it.regu.equals(appConfig.reguPutraName, ignoreCase = true) || it.gender == "Putra"
+        }
     }
-    val bougenCount = activeMembers.count {
-        it.regu.equals(appConfig.reguPutriName, ignoreCase = true) || it.gender == "Putri"
+    val bougenCount = remember(activeMembers, appConfig.reguPutriName) {
+        activeMembers.count {
+            it.regu.equals(appConfig.reguPutriName, ignoreCase = true) || it.gender == "Putri"
+        }
     }
-    val classGroups = activeMembers.groupBy { it.className }.toSortedMap()
+    val classGroups = remember(activeMembers) { activeMembers.groupBy { it.className }.toSortedMap() }
 
-    val latestSession = filteredSessions.maxByOrNull { DateUtils.toSortableKey(it.date) }
-        ?: sessions.maxByOrNull { DateUtils.toSortableKey(it.date) }
-    val latestRecs = if (latestSession != null) records.filter { it.sessionId == latestSession.id } else emptyList()
-    val todayHadir = latestRecs.count { it.attendanceStatus == AttendanceStatus.HADIR }
-    val todayIzin = latestRecs.count { it.attendanceStatus == AttendanceStatus.IZIN }
-    val todaySakit = latestRecs.count { it.attendanceStatus == AttendanceStatus.SAKIT }
-    val todayAlpa = latestRecs.count { it.attendanceStatus == AttendanceStatus.ALPA }
+    val latestSession = remember(filteredSessions, sessions) {
+        filteredSessions.maxByOrNull { DateUtils.toSortableKey(it.date) }
+            ?: sessions.maxByOrNull { DateUtils.toSortableKey(it.date) }
+    }
+    val latestRecs = remember(latestSession, records) {
+        if (latestSession != null) records.filter { it.sessionId == latestSession.id } else emptyList()
+    }
+    val todayHadir = remember(latestRecs) { latestRecs.count { it.attendanceStatus == AttendanceStatus.HADIR } }
+    val todayIzin = remember(latestRecs) { latestRecs.count { it.attendanceStatus == AttendanceStatus.IZIN } }
+    val todaySakit = remember(latestRecs) { latestRecs.count { it.attendanceStatus == AttendanceStatus.SAKIT } }
+    val todayAlpa = remember(latestRecs) { latestRecs.count { it.attendanceStatus == AttendanceStatus.ALPA } }
 
-    val totalHadirAll = filteredRecords.count { it.attendanceStatus == AttendanceStatus.HADIR }
+    val totalHadirAll = remember(filteredRecords) { filteredRecords.count { it.attendanceStatus == AttendanceStatus.HADIR } }
     val avgPct = if (filteredRecords.isEmpty()) 0.0 else (totalHadirAll * 100.0 / filteredRecords.size)
 
     val memberStats = remember(activeMembers, filteredSessions, filteredRecords) {
@@ -178,8 +183,10 @@ fun DashboardScreen(
             .sortedByDescending { it.percentage }
     }
     val topAttendanceMember = memberStats.firstOrNull()
-    val topQuizMember = quizAttempts.maxByOrNull { it.score }
-    val nextAgenda = agenda.filter { it.status != "Selesai" }.minByOrNull { DateUtils.toSortableKey(it.date) }
+    val topQuizMember = remember(quizAttempts) { quizAttempts.maxByOrNull { it.score } }
+    val nextAgenda = remember(agenda) {
+        agenda.filter { it.status != "Selesai" }.minByOrNull { DateUtils.toSortableKey(it.date) }
+    }
     val totalTrophies = remember(achievements) { achievements.sumOf { it.trophyCount.coerceAtLeast(1L) } }
 
     val monthlyTrend = remember(filteredSessions, filteredRecords) {
@@ -194,14 +201,17 @@ fun DashboardScreen(
         }
     }
 
-    val meongStats = memberStats.filter {
-        it.member.regu.equals(appConfig.reguPutraName, ignoreCase = true) || it.member.gender == "Putra"
+    val (meongAvg, bougenAvg) = remember(memberStats, appConfig.reguPutraName, appConfig.reguPutriName) {
+        val mStats = memberStats.filter {
+            it.member.regu.equals(appConfig.reguPutraName, ignoreCase = true) || it.member.gender == "Putra"
+        }
+        val bStats = memberStats.filter {
+            it.member.regu.equals(appConfig.reguPutriName, ignoreCase = true) || it.member.gender == "Putri"
+        }
+        val mAvg = if (mStats.isEmpty()) 0f else mStats.map { it.percentage }.average().toFloat()
+        val bAvg = if (bStats.isEmpty()) 0f else bStats.map { it.percentage }.average().toFloat()
+        mAvg to bAvg
     }
-    val bougenStats = memberStats.filter {
-        it.member.regu.equals(appConfig.reguPutriName, ignoreCase = true) || it.member.gender == "Putri"
-    }
-    val meongAvg = if (meongStats.isEmpty()) 0f else meongStats.map { it.percentage }.average().toFloat()
-    val bougenAvg = if (bougenStats.isEmpty()) 0f else bougenStats.map { it.percentage }.average().toFloat()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -400,10 +410,7 @@ fun DashboardScreen(
                             shape = RoundedCornerShape(20.dp),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                            modifier = Modifier.animateContentSize(
-                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                            )
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                         ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             SectionHeader("Kehadiran Saya", "${linkedMember.nia} • ${linkedMember.roleInRegu}")
@@ -571,10 +578,7 @@ fun DashboardScreen(
                             shape = RoundedCornerShape(20.dp),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                            modifier = Modifier.animateContentSize(
-                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                            )
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                         ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SectionHeader("Komposisi & Perkembangan Kehadiran", "Gudep 22.119 (Putra) & 22.120 (Putri)")
@@ -702,10 +706,7 @@ fun DashboardScreen(
                     shape = RoundedCornerShape(20.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier.animateContentSize(
-                        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                    )
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                 ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(

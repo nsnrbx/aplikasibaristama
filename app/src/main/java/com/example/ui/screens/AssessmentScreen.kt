@@ -209,9 +209,7 @@ fun AssessmentScreen(viewModel: BaristamaViewModel) {
 
             AnimatedContent(
                 targetState = if (canEdit) selectedTab else 0,
-                transitionSpec = {
-                    fadeIn(tween(480)) togetherWith fadeOut(tween(220))
-                },
+                transitionSpec = com.example.ui.components.baristamaSmoothFadeTransition(),
                 label = "assessment_tab_fade"
             ) { currentTab ->
             LazyColumn(

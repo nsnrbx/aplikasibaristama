@@ -368,9 +368,7 @@ fun AttendanceScreen(viewModel: BaristamaViewModel) {
 
         AnimatedContent(
             targetState = selectedTab,
-            transitionSpec = {
-                fadeIn(tween(480)) togetherWith fadeOut(tween(220))
-            },
+            transitionSpec = com.example.ui.components.baristamaSmoothFadeTransition(),
             label = "attendance_tab_fade"
         ) { currentTab ->
         if (currentTab == 0) {

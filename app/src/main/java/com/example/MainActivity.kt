@@ -51,29 +51,49 @@ class MainActivity : ComponentActivity() {
         enableHighRefreshRate()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        enableHighRefreshRate()
+        window.decorView.post { enableHighRefreshRate() }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            enableHighRefreshRate()
+        }
+    }
+
     private fun enableHighRefreshRate() {
         runCatching {
             val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                display
+                window.decorView.display ?: display
             } else {
                 @Suppress("DEPRECATION")
                 windowManager.defaultDisplay
             } ?: return
 
             val currentMode = activeDisplay.mode
-            val bestMode = activeDisplay.supportedModes
-                .filter {
-                    it.physicalWidth == currentMode.physicalWidth &&
-                        it.physicalHeight == currentMode.physicalHeight
-                }
+            val sameResModes = activeDisplay.supportedModes.filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight
+            }
+            val target120Mode = sameResModes
+                .filter { it.refreshRate in 119f..125f }
                 .maxByOrNull { it.refreshRate }
+            val bestMode = target120Mode
+                ?: sameResModes.maxByOrNull { it.refreshRate }
                 ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
                 ?: return
 
-            window.attributes = window.attributes.apply {
-                preferredDisplayModeId = bestMode.modeId
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId != bestMode.modeId ||
+                attrs.preferredRefreshRate != bestMode.refreshRate
+            ) {
+                attrs.preferredDisplayModeId = bestMode.modeId
                 @Suppress("DEPRECATION")
-                preferredRefreshRate = bestMode.refreshRate
+                attrs.preferredRefreshRate = bestMode.refreshRate
+                window.attributes = attrs
             }
         }
     }

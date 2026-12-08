@@ -4,16 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -589,21 +585,16 @@ fun MainAppShell(
                             AnimatedContent(
                                 targetState = currentMenu,
                                 transitionSpec = {
-                                    val forward = targetState.ordinal >= initialState.ordinal
-                                    val slideSpec = spring<androidx.compose.ui.unit.IntOffset>(
-                                        dampingRatio = 0.88f,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                    (fadeIn(animationSpec = tween(520, easing = FastOutSlowInEasing)) +
-                                        scaleIn(initialScale = 0.98f, animationSpec = tween(520, easing = FastOutSlowInEasing)) +
-                                        slideInHorizontally(animationSpec = slideSpec) { width ->
-                                            if (forward) width / 5 else -width / 5
-                                        }).togetherWith(
-                                        fadeOut(animationSpec = tween(240, easing = FastOutSlowInEasing)) +
-                                            scaleOut(targetScale = 0.99f, animationSpec = tween(240)) +
-                                            slideOutHorizontally(animationSpec = tween(240)) { width ->
-                                                if (forward) -width / 6 else width / 6
-                                            }
+                                    (fadeIn(
+                                        animationSpec = tween(
+                                            durationMillis = 360,
+                                            delayMillis = 70,
+                                            easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+                                        )
+                                    ) togetherWith fadeOut(
+                                        animationSpec = tween(durationMillis = 70)
+                                    )).using(
+                                        SizeTransform(clip = false) { _, _ -> snap() }
                                     )
                                 },
                                 label = "menu_transition"
