@@ -160,8 +160,8 @@ fun SettingsScreen(
         if (linkedMemberId.isBlank()) null else members.firstOrNull { it.id == linkedMemberId }
     }
 
-    val isAdminOwner = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
-    val isStudent = activeRole == AppRole.ANGGOTA || viewModel.isMemberPinSession
+    val isAdminOwner = viewModel.hasFirebaseHostSession && !viewModel.isMemberPinSession
+    val isStudent = viewModel.isMemberPinSession || (!viewModel.hasFirebaseHostSession && activeRole == AppRole.ANGGOTA)
 
     var adminTabIndex by remember { mutableIntStateOf(0) } // 0: Ubah Aplikasi, 1: Akun & PIN, 2: Profil & Data
     var editingAccount by remember { mutableStateOf<StaffAccount?>(null) }

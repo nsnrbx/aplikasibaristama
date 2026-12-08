@@ -380,7 +380,7 @@ fun AboutAppScreen(viewModel: BaristamaViewModel) {
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "Sisipkan file .apk langsung di sini agar siswa dapat memperbarui aplikasi tanpa perlu link Google Drive.",
+                                            text = "Sisipkan file .apk langsung di sini agar siswa dapat memperbarui aplikasi tanpa perlu link Google Drive. Jika kuota tulis harian server penuh, gunakan Link Google Drive (opsional).",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

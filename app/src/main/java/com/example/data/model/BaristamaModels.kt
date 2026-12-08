@@ -80,22 +80,23 @@ data class StaffAccount(
 
     fun toCreateMap(uid: String): Map<String, Any> = buildMap {
         put("userId", uid)
-        put("username", username.trim())
-        put("pinCode", pinCode.trim())
-        put("fullName", fullName.trim())
+        put("username", username.trim().filterNot { it.isWhitespace() }.removePrefix("@").take(60))
+        put("pinCode", pinCode.trim().filter { it.isLetterOrDigit() }.take(20))
+        put("fullName", fullName.trim().take(120))
         put("role", appRole.name)
-        if (linkedMemberId.isNotBlank()) put("linkedMemberId", linkedMemberId.trim())
+        val cleanLinked = linkedMemberId.trim().take(128)
+        if (cleanLinked.isNotBlank()) put("linkedMemberId", cleanLinked)
         put("active", active)
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
 
     fun toUpdateMap(): Map<String, Any> = buildMap {
-        put("username", username.trim())
-        put("pinCode", pinCode.trim())
-        put("fullName", fullName.trim())
+        put("username", username.trim().filterNot { it.isWhitespace() }.removePrefix("@").take(60))
+        put("pinCode", pinCode.trim().filter { it.isLetterOrDigit() }.take(20))
+        put("fullName", fullName.trim().take(120))
         put("role", appRole.name)
-        put("linkedMemberId", linkedMemberId.trim())
+        put("linkedMemberId", linkedMemberId.trim().take(128))
         put("active", active)
         put("updatedAt", FieldValue.serverTimestamp())
     }
@@ -128,52 +129,56 @@ data class ScoutMember(
         get() = status.contains("Alumni", ignoreCase = true) || className.contains("Alumni", ignoreCase = true)
 
     fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        val cleanGender = if (gender == "Putri") "Putri" else "Putra"
+        val cleanNia = nia.trim().take(40)
         put("userId", uid)
-        put("nia", nia.trim())
-        put("fullName", fullName.trim())
-        put("gender", if (gender == "Putri") "Putri" else "Putra")
-        put("birthPlace", birthPlace.trim())
-        put("birthDate", birthDate.trim())
-        put("className", className.trim())
-        put("regu", regu.trim().ifBlank { if (gender == "Putri") "Bougenville" else "Meong Congkok" })
-        put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" })
-        put("address", address.trim())
-        put("parentName", parentName.trim())
-        put("parentPhone", parentPhone.trim())
-        put("joinDate", joinDate.trim())
+        put("nia", cleanNia)
+        put("fullName", fullName.trim().take(120))
+        put("gender", cleanGender)
+        put("birthPlace", birthPlace.trim().take(80))
+        put("birthDate", birthDate.trim().take(40))
+        put("className", className.trim().ifBlank { "Kelas 5" }.take(30))
+        put("regu", regu.trim().ifBlank { if (cleanGender == "Putri") "Bougenville" else "Meong Congkok" }.take(80))
+        put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" }.take(60))
+        put("address", address.trim().take(300))
+        put("parentName", parentName.trim().take(120))
+        put("parentPhone", parentPhone.trim().take(30))
+        put("joinDate", joinDate.trim().take(40))
         put("status", if (status in listOf("Aktif", "Tidak Aktif", "Alumni")) status else "Aktif")
-        put("photoUri", photoUri.trim())
-        put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:${nia.trim()}" })
+        put("photoUri", photoUri.trim().let { if (it.length > 350_000) "" else it })
+        put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:$cleanNia" }.take(120))
         put("createdAt", FieldValue.serverTimestamp())
         put("updatedAt", FieldValue.serverTimestamp())
     }
 
     fun toUpdateMap(): Map<String, Any> = buildMap {
-        put("nia", nia.trim())
-        put("fullName", fullName.trim())
-        put("gender", if (gender == "Putri") "Putri" else "Putra")
-        put("birthPlace", birthPlace.trim())
-        put("birthDate", birthDate.trim())
-        put("className", className.trim())
-        put("regu", regu.trim().ifBlank { if (gender == "Putri") "Bougenville" else "Meong Congkok" })
-        put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" })
-        put("address", address.trim())
-        put("parentName", parentName.trim())
-        put("parentPhone", parentPhone.trim())
-        put("joinDate", joinDate.trim())
+        val cleanGender = if (gender == "Putri") "Putri" else "Putra"
+        val cleanNia = nia.trim().take(40)
+        put("nia", cleanNia)
+        put("fullName", fullName.trim().take(120))
+        put("gender", cleanGender)
+        put("birthPlace", birthPlace.trim().take(80))
+        put("birthDate", birthDate.trim().take(40))
+        put("className", className.trim().ifBlank { "Kelas 5" }.take(30))
+        put("regu", regu.trim().ifBlank { if (cleanGender == "Putri") "Bougenville" else "Meong Congkok" }.take(80))
+        put("roleInRegu", roleInRegu.trim().ifBlank { "Anggota" }.take(60))
+        put("address", address.trim().take(300))
+        put("parentName", parentName.trim().take(120))
+        put("parentPhone", parentPhone.trim().take(30))
+        put("joinDate", joinDate.trim().take(40))
         put("status", if (status in listOf("Aktif", "Tidak Aktif", "Alumni")) status else "Aktif")
-        put("photoUri", photoUri.trim())
-        put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:${nia.trim()}" })
+        put("photoUri", photoUri.trim().let { if (it.length > 350_000) "" else it })
+        put("qrCode", qrCode.trim().ifBlank { "BARISTAMA:$cleanNia" }.take(120))
         put("updatedAt", FieldValue.serverTimestamp())
     }
 
     fun toStudentBiodataUpdateMap(): Map<String, Any> = mapOf(
-        "birthPlace" to birthPlace.trim(),
-        "birthDate" to birthDate.trim(),
-        "parentName" to parentName.trim(),
-        "parentPhone" to parentPhone.trim(),
-        "address" to address.trim(),
-        "photoUri" to photoUri.trim(),
+        "birthPlace" to birthPlace.trim().take(80),
+        "birthDate" to birthDate.trim().take(40),
+        "parentName" to parentName.trim().take(120),
+        "parentPhone" to parentPhone.trim().take(30),
+        "address" to address.trim().take(300),
+        "photoUri" to photoUri.trim().let { if (it.length > 350_000) "" else it },
         "updatedAt" to FieldValue.serverTimestamp()
     )
 }

@@ -16,6 +16,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -162,8 +164,9 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    val canEdit = activeRole != AppRole.ANGGOTA && !viewModel.isMemberPinSession
-    val isAdmin = activeRole == AppRole.ADMIN && !viewModel.isMemberPinSession
+    val isAdminOwnerSession = viewModel.hasFirebaseHostSession && !viewModel.isMemberPinSession
+    val canEdit = isAdminOwnerSession || activeRole != AppRole.ANGGOTA
+    val isAdmin = isAdminOwnerSession || activeRole == AppRole.ADMIN
     val primaryColor = MaterialTheme.colorScheme.primary
 
     val reguOptions = listOf(appConfig.reguPutraName, appConfig.reguPutriName).distinct()
@@ -315,6 +318,36 @@ fun MembersScreen(viewModel: BaristamaViewModel) {
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (isAdminOwnerSession && activeRole != AppRole.ADMIN) {
+                Surface(
+                    color = ScoutGoldContainer,
+                    shape = RoundedCornerShape(0.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Pratinjau ${activeRole.label} aktif • Hak edit Admin tetap terbuka",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ScoutOnGoldContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = { viewModel.previewRoleAsAdmin(AppRole.ADMIN) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Mode Admin", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
 
             AnimatedContent(
                 targetState = selectedTab,
@@ -1269,10 +1302,11 @@ private fun MemberCardRow(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1526,38 +1560,41 @@ private fun MemberFormDialog(
     onDismiss: () -> Unit,
     onSave: (ScoutMember) -> Unit
 ) {
-    var nia by remember { mutableStateOf(initial?.nia ?: "22119-") }
-    var fullName by remember { mutableStateOf(initial?.fullName ?: "") }
-    var gender by remember { mutableStateOf(initial?.gender ?: "Putra") }
-    var birthPlace by remember { mutableStateOf(initial?.birthPlace ?: "Bandung") }
-    var birthDate by remember {
+    val formKey = remember(initial?.id, initial?.nia, initial?.fullName, defaultAlumni) {
+        "${initial?.id.orEmpty()}|${initial?.nia.orEmpty()}|${initial?.fullName.orEmpty()}|$defaultAlumni"
+    }
+    var nia by remember(formKey) { mutableStateOf(initial?.nia ?: "22119-") }
+    var fullName by remember(formKey) { mutableStateOf(initial?.fullName ?: "") }
+    var gender by remember(formKey) { mutableStateOf(initial?.gender ?: "Putra") }
+    var birthPlace by remember(formKey) { mutableStateOf(initial?.birthPlace ?: "Bandung") }
+    var birthDate by remember(formKey) {
         mutableStateOf(
             initial?.birthDate?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: "10-05-2015"
         )
     }
-    var className by remember {
+    var className by remember(formKey) {
         mutableStateOf(
             initial?.className ?: if (defaultAlumni) "Alumni" else "Kelas 5"
         )
     }
-    var regu by remember { mutableStateOf(initial?.regu ?: reguPutraName) }
-    var roleInRegu by remember { mutableStateOf(initial?.roleInRegu ?: "Anggota") }
-    var address by remember { mutableStateOf(initial?.address ?: "") }
-    var parentName by remember { mutableStateOf(initial?.parentName ?: "") }
-    var parentPhone by remember { mutableStateOf(initial?.parentPhone ?: "") }
-    var joinDate by remember {
+    var regu by remember(formKey) { mutableStateOf(initial?.regu ?: reguPutraName) }
+    var roleInRegu by remember(formKey) { mutableStateOf(initial?.roleInRegu ?: "Anggota") }
+    var address by remember(formKey) { mutableStateOf(initial?.address ?: "") }
+    var parentName by remember(formKey) { mutableStateOf(initial?.parentName ?: "") }
+    var parentPhone by remember(formKey) { mutableStateOf(initial?.parentPhone ?: "") }
+    var joinDate by remember(formKey) {
         mutableStateOf(
             initial?.joinDate?.takeIf { it.isNotBlank() }?.let { DateUtils.formatDdMmYyyy(it) } ?: DateUtils.todayDdMmYyyy()
         )
     }
-    var status by remember {
+    var status by remember(formKey) {
         mutableStateOf(
             initial?.status ?: if (defaultAlumni) "Alumni" else "Aktif"
         )
     }
-    var photoUri by remember { mutableStateOf(initial?.photoUri ?: "") }
-    var pendingCropSourceModel by remember { mutableStateOf<Any?>(null) }
-    var confirmRemovePhoto by remember { mutableStateOf(false) }
+    var photoUri by remember(formKey) { mutableStateOf(initial?.photoUri ?: "") }
+    var pendingCropSourceModel by remember(formKey) { mutableStateOf<Any?>(null) }
+    var confirmRemovePhoto by remember(formKey) { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()

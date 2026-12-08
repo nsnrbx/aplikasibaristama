@@ -113,6 +113,9 @@ class BaristamaViewModel(
     private val _latestPinAccount = MutableStateFlow(initialPinAccount)
     private var isSessionForeground = false
     private var heartbeatJob: Job? = null
+    private var lastPresenceSentAtMs = 0L
+    private var lastPresenceOnlineState: Boolean? = null
+    private var startupMaintenanceDone = false
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -127,6 +130,9 @@ class BaristamaViewModel(
     val apkTransferLabel: StateFlow<String?> = _apkTransferLabel.asStateFlow()
 
     private var apkTransferJob: Job? = null
+
+    private val pendingLocalMembers = MutableStateFlow<Map<String, ScoutMember>>(emptyMap())
+    private val pendingLocalStaffAccounts = MutableStateFlow<Map<String, StaffAccount>>(emptyMap())
 
     private val cacheLock = Any()
     private val _cachedSnapshot = MutableStateFlow(portalCache.load())
@@ -193,14 +199,33 @@ class BaristamaViewModel(
         }
     }
 
-    val staffAccountsState = repository.observeStaffAccounts(currentUserId).toSafeStateFlow(
+    private val rawStaffAccountsState = repository.observeStaffAccounts(currentUserId).toSafeStateFlow(
         tag = "akun",
         allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.staffAccounts },
         onSync = { snap, list -> snap.copy(hostUserId = currentUserId, hostAdminName = userDisplayName, staffAccounts = list) }
     )
+    val staffAccountsState: StateFlow<UiState<List<StaffAccount>>> = combine(
+        rawStaffAccountsState,
+        pendingLocalStaffAccounts
+    ) { state, pending ->
+        if (pending.isEmpty() || state !is UiState.Success) state
+        else {
+            val base = state.data.filterNot { acc ->
+                acc.id in pending || pending.values.any { p ->
+                    p.linkedMemberId.isNotBlank() && p.linkedMemberId == acc.linkedMemberId
+                }
+            }
+            UiState.Success(base + pending.values)
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = rawStaffAccountsState.value
+    )
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val membersState = if (isMemberPinSession) {
+    private val rawMembersState = if (isMemberPinSession) {
         _linkedMemberId.flatMapLatest { mId ->
             repository.observeSingleMember(currentUserId, mId)
         }.toSafeStateFlow(
@@ -220,6 +245,20 @@ class BaristamaViewModel(
             onSync = { snap, list -> snap.copy(members = list) }
         )
     }
+    val membersState: StateFlow<UiState<List<ScoutMember>>> = combine(
+        rawMembersState,
+        pendingLocalMembers
+    ) { state, pending ->
+        if (pending.isEmpty() || state !is UiState.Success) state
+        else {
+            val base = state.data.filterNot { it.id in pending }
+            UiState.Success(base + pending.values)
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = rawMembersState.value
+    )
     val sessionsState = repository.observeAttendanceSessions(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "sesi absensi",
         allowOnlineRead = currentUserId.isNotBlank(),
@@ -351,7 +390,9 @@ class BaristamaViewModel(
             viewModelScope.launch {
                 repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
                     .onFailure { err ->
-                        _feedbackMessage.value = "Gagal menyiapkan ruang kerja: ${err.localizedMessage}"
+                        if (!repository.isQuotaExceededError(err)) {
+                            _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyiapkan ruang kerja.")
+                        }
                     }
                 repository.syncAdminInstalledVersion(
                     uid = currentUserId,
@@ -360,9 +401,12 @@ class BaristamaViewModel(
                 )
             }
             viewModelScope.launch(Dispatchers.IO) {
-                delay(800L)
-                repository.purgeOrphanedStudentRecords()
-                repository.syncAllMemberLoginsForUser(currentUserId)
+                delay(1_200L)
+                if (!startupMaintenanceDone) {
+                    startupMaintenanceDone = true
+                    repository.purgeOrphanedStudentRecords()
+                    repository.syncAllMemberLoginsForUser(currentUserId)
+                }
             }
         } else if (isMemberPinSession && initialPinAccount != null && currentUserId.isNotBlank()) {
             viewModelScope.launch {
@@ -432,11 +476,17 @@ class BaristamaViewModel(
         }
     }
 
-    private suspend fun sendPresenceUpdate(online: Boolean) {
+    private suspend fun sendPresenceUpdate(online: Boolean, force: Boolean = false) {
         if (!isMemberPinSession || currentUserId.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (!force && lastPresenceOnlineState == online && (now - lastPresenceSentAtMs) < 120_000L) {
+            return
+        }
         val acc = _latestPinAccount.value ?: return
         val memberId = _linkedMemberId.value.ifBlank { acc.linkedMemberId }
         val fullName = _activePortalName.value.ifBlank { acc.fullName.ifBlank { acc.username } }
+        lastPresenceOnlineState = online
+        lastPresenceSentAtMs = now
         repository.updateUserPresence(
             hostUserId = currentUserId,
             memberId = memberId,
@@ -447,6 +497,7 @@ class BaristamaViewModel(
     }
 
     fun setSessionForegroundActive(active: Boolean) {
+        if (active == isSessionForeground && (!active || heartbeatJob?.isActive == true)) return
         isSessionForeground = active
         if (!isMemberPinSession || currentUserId.isBlank()) return
         heartbeatJob?.cancel()
@@ -454,14 +505,17 @@ class BaristamaViewModel(
             heartbeatJob = viewModelScope.launch {
                 while (isActive) {
                     sendPresenceUpdate(online = true)
-                    delay(30_000L)
+                    delay(180_000L)
                 }
             }
         } else {
+            if (lastPresenceOnlineState != true) return
             val hostUid = currentUserId
             val acc = _latestPinAccount.value ?: return
             val memberId = _linkedMemberId.value.ifBlank { acc.linkedMemberId }
             val fullName = _activePortalName.value.ifBlank { acc.fullName.ifBlank { acc.username } }
+            lastPresenceOnlineState = false
+            lastPresenceSentAtMs = System.currentTimeMillis()
             CoroutineScope(Dispatchers.IO).launch {
                 withTimeoutOrNull(4_000L) {
                     repository.updateUserPresence(hostUid, memberId, acc.id, fullName, online = false)
@@ -474,10 +528,13 @@ class BaristamaViewModel(
         isSessionForeground = false
         heartbeatJob?.cancel()
         if (!isMemberPinSession || currentUserId.isBlank()) return
+        if (lastPresenceOnlineState != true) return
         val hostUid = currentUserId
         val acc = _latestPinAccount.value ?: return
         val memberId = _linkedMemberId.value.ifBlank { acc.linkedMemberId }
         val fullName = _activePortalName.value.ifBlank { acc.fullName.ifBlank { acc.username } }
+        lastPresenceOnlineState = false
+        lastPresenceSentAtMs = System.currentTimeMillis()
         CoroutineScope(Dispatchers.IO).launch {
             withTimeoutOrNull(4_000L) {
                 repository.updateUserPresence(hostUid, memberId, acc.id, fullName, online = false)
@@ -566,7 +623,8 @@ class BaristamaViewModel(
                                 }
                             }
                     }
-                } else {
+                } else if (!startupMaintenanceDone) {
+                    startupMaintenanceDone = true
                     repository.syncAdminInstalledVersion(
                         uid = currentUserId,
                         installedVersionCode = BuildConfig.VERSION_CODE,
@@ -631,7 +689,7 @@ class BaristamaViewModel(
                 result.onSuccess {
                     _feedbackMessage.value = successMessage
                 }.onFailure { err ->
-                    _feedbackMessage.value = err.localizedMessage ?: "Operasi gagal diproses."
+                    _feedbackMessage.value = repository.friendlyErrorMessage(err, "Operasi gagal diproses.")
                 }
             } finally {
                 _isBusy.value = false
@@ -654,7 +712,7 @@ class BaristamaViewModel(
                         }
                     }
                     .onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyinkronkan akun login."
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyinkronkan akun login.")
                     }
             } finally {
                 _isBusy.value = false
@@ -667,9 +725,22 @@ class BaristamaViewModel(
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
             return
         }
-        val cleanUser = repository.normalizeMemberUsername(account.username)
-        val cleanPin = account.pinCode.trim().filter { it.isLetterOrDigit() }
-        val cleanName = account.fullName.trim()
+        val cleanUser = repository.normalizeMemberUsername(account.username).take(60)
+        val cleanPin = account.pinCode.trim().filter { it.isLetterOrDigit() }.take(20)
+        val cleanName = account.fullName.trim().take(120)
+        if (cleanUser.length < 2) {
+            _feedbackMessage.value = "Username minimal 2 karakter (tanpa spasi & @)."
+            return
+        }
+        if (cleanPin.length < 4) {
+            _feedbackMessage.value = "PIN login minimal 4 karakter."
+            return
+        }
+        if (cleanName.length < 2) {
+            _feedbackMessage.value = "Nama lengkap minimal 2 karakter."
+            return
+        }
+
         val liveAccounts = ((staffAccountsState.value as? UiState.Success)?.data
             ?: _cachedSnapshot.value.staffAccounts)
             .filter { it.id.isNotBlank() }
@@ -715,26 +786,41 @@ class BaristamaViewModel(
 
         val normalizedAccount = account.copy(
             id = resolvedId,
+            userId = currentUserId,
             username = cleanUser,
             pinCode = cleanPin,
             fullName = cleanName,
             linkedMemberId = autoLinkedId
         )
+        val pendingKey = resolvedId.ifBlank { "local_staff_${cleanUser.lowercase()}" }
+        val optimisticAcc = normalizedAccount.copy(id = pendingKey)
+        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value + (pendingKey to optimisticAcc)
+        updatePortalSnapshot { snap ->
+            val cleaned = snap.staffAccounts.filterNot {
+                it.id.isBlank() || it.id == pendingKey || (resolvedId.isNotBlank() && it.id == resolvedId)
+            }
+            snap.copy(staffAccounts = cleaned + optimisticAcc)
+        }
+
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 repository.saveStaffAccount(normalizedAccount)
                     .onSuccess { savedAcc ->
+                        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey - savedAcc.id
                         updatePortalSnapshot { snap ->
                             val cleaned = snap.staffAccounts.filterNot {
-                                it.id.isBlank() || it.id == savedAcc.id
+                                it.id.isBlank() || it.id == pendingKey || it.id == savedAcc.id
                             }
                             snap.copy(staffAccounts = cleaned + savedAcc)
                         }
                         _feedbackMessage.value = "Akun login \"$cleanUser\" berhasil disimpan & disinkronkan!"
                     }
                     .onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan akun login."
+                        if (!repository.isQuotaExceededError(err)) {
+                            pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey
+                        }
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan akun login.")
                     }
             } finally {
                 _isBusy.value = false
@@ -748,14 +834,21 @@ class BaristamaViewModel(
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin yang terhubung ke akun Google."
             return
         }
+        val pendingKey = toggled.id.ifBlank { "local_staff_${toggled.username.lowercase()}" }
+        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value + (pendingKey to toggled)
+        updatePortalSnapshot { snap ->
+            val cleaned = snap.staffAccounts.filterNot { it.id.isBlank() || it.id == pendingKey || it.id == toggled.id }
+            snap.copy(staffAccounts = cleaned + toggled)
+        }
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 repository.saveStaffAccount(toggled)
                     .onSuccess { savedAcc ->
+                        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey - savedAcc.id
                         updatePortalSnapshot { snap ->
                             val cleaned = snap.staffAccounts.filterNot {
-                                it.id.isBlank() || it.id == savedAcc.id
+                                it.id.isBlank() || it.id == pendingKey || it.id == savedAcc.id
                             }
                             snap.copy(staffAccounts = cleaned + savedAcc)
                         }
@@ -766,7 +859,10 @@ class BaristamaViewModel(
                         }
                     }
                     .onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage ?: "Gagal mengubah status akun."
+                        if (!repository.isQuotaExceededError(err)) {
+                            pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey
+                        }
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal mengubah status akun.")
                     }
             } finally {
                 _isBusy.value = false
@@ -775,20 +871,74 @@ class BaristamaViewModel(
     }
 
     fun deleteStaffAccount(id: String) {
+        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - id
         updatePortalSnapshot { snap ->
             snap.copy(staffAccounts = snap.staffAccounts.filterNot { it.id == id })
         }
         runMutation("Akun login dihapus") { repository.deleteStaffAccount(id) }
     }
 
-    fun saveMember(member: ScoutMember) =
-        runMutation("Data anggota disimpan") { repository.saveMember(member) }
+    fun saveMember(member: ScoutMember) {
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
+            return
+        }
+        val cleanNia = member.nia.trim().take(40)
+        val cleanName = member.fullName.trim().take(120)
+        if (cleanNia.length < 2) {
+            _feedbackMessage.value = "NIA minimal 2 karakter."
+            return
+        }
+        if (cleanName.length < 2) {
+            _feedbackMessage.value = "Nama anggota minimal 2 karakter."
+            return
+        }
+        val pendingKey = member.id.trim().ifBlank { "local_mem_${System.currentTimeMillis()}" }
+        val optimisticMember = member.copy(
+            id = pendingKey,
+            userId = currentUserId,
+            nia = cleanNia,
+            fullName = cleanName
+        )
+        pendingLocalMembers.value = pendingLocalMembers.value + (pendingKey to optimisticMember)
+        updatePortalSnapshot { snap ->
+            val cleaned = snap.members.filterNot { it.id == pendingKey || (member.id.isNotBlank() && it.id == member.id) }
+            snap.copy(members = cleaned + optimisticMember)
+        }
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.saveMember(member)
+                    .onSuccess { savedMember ->
+                        pendingLocalMembers.value = pendingLocalMembers.value - pendingKey - savedMember.id
+                        updatePortalSnapshot { snap ->
+                            val cleaned = snap.members.filterNot {
+                                it.id == pendingKey || it.id == savedMember.id
+                            }
+                            snap.copy(members = cleaned + savedMember)
+                        }
+                        _feedbackMessage.value = "Data anggota \"${savedMember.fullName}\" berhasil disimpan!"
+                    }
+                    .onFailure { err ->
+                        if (!repository.isQuotaExceededError(err)) {
+                            pendingLocalMembers.value = pendingLocalMembers.value - pendingKey
+                        }
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan data anggota.")
+                    }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
 
     fun deleteMember(id: String) {
         if (currentUserId.isBlank()) {
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
             return
         }
+        pendingLocalMembers.value = pendingLocalMembers.value - id
+        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value.filterValues { it.linkedMemberId != id }
         updatePortalSnapshot { snap ->
             val target = snap.members.firstOrNull { it.id == id }
             val targetNameNorm = target?.fullName?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
@@ -825,6 +975,7 @@ class BaristamaViewModel(
             try {
                 repository.clearAllPinAccounts()
                     .onSuccess { count ->
+                        pendingLocalStaffAccounts.value = emptyMap()
                         updatePortalSnapshot { snap -> snap.copy(staffAccounts = emptyList()) }
                         _feedbackMessage.value = if (count > 0) {
                             "$count akun PIN berhasil dibersihkan."
@@ -833,7 +984,7 @@ class BaristamaViewModel(
                         }
                     }
                     .onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage ?: "Gagal membersihkan akun PIN."
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal membersihkan akun PIN.")
                     }
             } finally {
                 _isBusy.value = false
@@ -1349,16 +1500,10 @@ class BaristamaViewModel(
                     updatePortalSnapshot { it.copy(appConfig = updated) }
                     _feedbackMessage.value = "File ${info.fileName} (v${info.versionName}) siap untuk diunduh siswa langsung!"
                 }.onFailure { err ->
-                    val root = generateSequence(err) { it.cause }
-                        .firstOrNull { it !is kotlinx.coroutines.CancellationException }
-                        ?: err
-                    _feedbackMessage.value = when {
-                        root is FirebaseFirestoreException && root.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                            "Izin upload APK ditolak server. Pastikan login sebagai Admin insanbarjui@gmail.com."
-                        root.message?.contains("timeout", ignoreCase = true) == true ||
-                            root is kotlinx.coroutines.TimeoutCancellationException ->
-                            "Koneksi internet terlalu lambat saat mengunggah APK. Silakan coba lagi."
-                        else -> root.localizedMessage ?: "Gagal mengunggah APK ke cloud."
+                    _feedbackMessage.value = if (repository.isQuotaExceededError(err)) {
+                        "Kuota tulis harian server Firestore penuh sementara. Gunakan Link Google Drive (opsional) atau coba unggah .apk lagi setelah kuota reset harian (15:00 WIB)."
+                    } else {
+                        repository.friendlyErrorMessage(err, "Gagal mengunggah APK ke cloud.")
                     }
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -1419,7 +1564,7 @@ class BaristamaViewModel(
                 }.onSuccess { apkFile ->
                     onReadyToInstall(apkFile)
                 }.onFailure { err ->
-                    _feedbackMessage.value = err.localizedMessage ?: "Gagal mengunduh file APK pembaruan."
+                    _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal mengunduh file APK pembaruan.")
                 }
             } catch (_: CancellationException) {
                 _feedbackMessage.value = "Unduhan pembaruan dibatalkan."
@@ -1549,7 +1694,7 @@ class BaristamaViewModel(
                     }
                     _feedbackMessage.value = "Jumlah baris tabel disetel menjadi ${newList.size} nomor!"
                 }.onFailure { err ->
-                    _feedbackMessage.value = err.localizedMessage ?: "Gagal menyesuaikan jumlah nomor tabel."
+                    _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyesuaikan jumlah nomor tabel.")
                 }
             } finally {
                 _isBusy.value = false
@@ -1598,7 +1743,7 @@ class BaristamaViewModel(
                     snap.copy(skuSkkStatuses = rest + saved)
                 }
             }.onFailure { err ->
-                _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan validasi SKU & SKK."
+                _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan validasi SKU & SKK.")
             }
         }
     }

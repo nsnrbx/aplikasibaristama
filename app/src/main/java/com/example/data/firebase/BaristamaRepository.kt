@@ -95,6 +95,44 @@ class BaristamaRepository(
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
+    fun isQuotaExceededError(error: Throwable?): Boolean {
+        if (error == null) return false
+        return generateSequence(error) { it.cause }.any { cause ->
+            (cause is FirebaseFirestoreException &&
+                cause.code == FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED) ||
+                cause.message?.let { msg ->
+                    val lower = msg.lowercase()
+                    lower.contains("quota exceeded") ||
+                        lower.contains("free daily write") ||
+                        lower.contains("resource_exhausted") ||
+                        lower.contains("http 429")
+                } == true
+        }
+    }
+
+    fun friendlyErrorMessage(error: Throwable?, fallback: String): String {
+        if (error == null) return fallback
+        if (isQuotaExceededError(error)) {
+            return "Kuota tulis harian server Firestore penuh sementara. Perubahan disimpan di perangkat ini dan akan disinkronkan setelah kuota reset harian (15:00 WIB)."
+        }
+        val firestoreErr = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        val root = generateSequence(error) { it.cause }
+            .firstOrNull { it !is CancellationException }
+            ?: error
+        return when {
+            firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "Izin akses ditolak server. Pastikan login sebagai Admin insanbarjui@gmail.com."
+            firestoreErr?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                "Sesi login Admin berakhir. Silakan login ulang dengan Google."
+            root is TimeoutCancellationException ||
+                root.message?.contains("timeout", ignoreCase = true) == true ->
+                "Koneksi internet terlalu lambat atau timeout. Silakan coba lagi."
+            else -> root.localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
+        }
+    }
+
     fun normalizeMemberUsername(raw: String): String =
         raw.trim().filterNot { it.isWhitespace() }.removePrefix("@")
 
@@ -308,10 +346,9 @@ class BaristamaRepository(
                     val isTransient = firestoreError?.code in setOf(
                         FirebaseFirestoreException.Code.UNAVAILABLE,
                         FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
-                        FirebaseFirestoreException.Code.ABORTED,
-                        FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
+                        FirebaseFirestoreException.Code.ABORTED
                     )
-                    if (isTransient && attempt < 5) {
+                    if (isTransient && attempt < 3) {
                         delay(1_500L * (attempt + 1))
                         true
                     } else {
@@ -488,17 +525,20 @@ class BaristamaRepository(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                    docRef.set(presence.toWriteMap(uid)).await()
-                } else {
-                    throw e
+                when (e.code) {
+                    FirebaseFirestoreException.Code.NOT_FOUND ->
+                        docRef.set(presence.toWriteMap(uid)).await()
+                    FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED,
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                        return Result.success(Unit)
+                    else -> throw e
                 }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            if (isQuotaExceededError(e)) Result.success(Unit) else Result.failure(e)
         }
     }
 
@@ -1254,7 +1294,13 @@ class BaristamaRepository(
                         commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
                     } catch (restErr: Exception) {
                         if (restErr is CancellationException) throw restErr
-                        // Recreate cleanly in two steps if document shape drifted on server
+                        if (isQuotaExceededError(restErr)) throw restErr
+                        if (restErr is FirebaseFirestoreException &&
+                            restErr.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                        ) {
+                            throw restErr
+                        }
+                        // Recreate cleanly in two steps only if document shape drifted on server
                         val deleteFirst = JSONArray().apply {
                             put(JSONObject().put("delete", restDocFullName(projectId, databaseId, docRef.path)))
                             put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "memberLogins/$newKey")))
@@ -1370,51 +1416,201 @@ class BaristamaRepository(
     }
 
     // Members
-    suspend fun saveMember(member: ScoutMember): Result<Unit> {
-        require(member.nia.trim().length >= 2) { "NIA minimal 2 karakter" }
-        require(member.fullName.trim().length >= 2) { "Nama anggota minimal 2 karakter" }
-        val uid = auth.currentUser?.uid.orEmpty()
-        val saveRes = if (member.id.isBlank()) {
-            createDoc("members", { u -> member.toCreateMap(u) })
-        } else {
-            updateDoc("members", member.id, member.toUpdateMap()).map { member.id }
-        }
-        val savedMemberId = saveRes.getOrNull()
-        if (uid.isNotBlank() && !savedMemberId.isNullOrBlank()) {
+    suspend fun saveMember(member: ScoutMember): Result<ScoutMember> {
+        return try {
+            val cleanNia = member.nia.trim().take(40)
+            val cleanName = member.fullName.trim().take(120)
+            require(cleanNia.length >= 2) { "NIA minimal 2 karakter" }
+            require(cleanName.length >= 2) { "Nama anggota minimal 2 karakter" }
+
+            val uid = requireUserId()
+            val cleanGender = if (member.gender == "Putri") "Putri" else "Putra"
+            val cleanRegu = member.regu.trim()
+                .ifBlank { if (cleanGender == "Putri") "Bougenville" else "Meong Congkok" }
+                .take(80)
+            val cleanStatus = if (member.status in listOf("Aktif", "Tidak Aktif", "Alumni")) member.status else "Aktif"
+            val cleanMember = member.copy(
+                id = member.id.trim(),
+                userId = uid,
+                nia = cleanNia,
+                fullName = cleanName,
+                gender = cleanGender,
+                birthPlace = member.birthPlace.trim().take(80),
+                birthDate = member.birthDate.trim().take(40),
+                className = member.className.trim().ifBlank { "Kelas 5" }.take(30),
+                regu = cleanRegu,
+                roleInRegu = member.roleInRegu.trim().ifBlank { "Anggota" }.take(60),
+                address = member.address.trim().take(300),
+                parentName = member.parentName.trim().take(120),
+                parentPhone = member.parentPhone.trim().take(30),
+                joinDate = member.joinDate.trim().take(40),
+                status = cleanStatus,
+                photoUri = member.photoUri.trim().let { if (it.length > 350_000) "" else it },
+                qrCode = member.qrCode.trim().ifBlank { "BARISTAMA:$cleanNia" }.take(120)
+            )
+
+            val projectId = getProjectId()
+            val databaseId = getDatabaseId()
+            val idToken = getFirebaseIdToken(forceRefresh = false)
+
+            val savedMember = if (cleanMember.id.isBlank()) {
+                val docRef = userDoc(uid).collection("members").document()
+                val created = cleanMember.copy(id = docRef.id)
+                if (idToken != null) {
+                    val fields = buildMemberRestFields(uid, created, includeOwner = true)
+                    val writeObj = buildRestWriteObj(
+                        projectId = projectId,
+                        databaseId = databaseId,
+                        docRelativePath = docRef.path,
+                        fields = fields,
+                        serverTimestampFields = listOf("createdAt", "updatedAt")
+                    )
+                    commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(writeObj), idToken)
+                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
+                } else {
+                    withTimeout(12_000L) {
+                        docRef.set(created.toCreateMap(uid)).await()
+                    }
+                }
+                created
+            } else {
+                val docRef = userDoc(uid).collection("members").document(cleanMember.id)
+                if (idToken != null) {
+                    val oldSnap = try {
+                        withTimeout(3_000L) { docRef.get(Source.SERVER).await() }
+                    } catch (_: TimeoutCancellationException) {
+                        runCatching { docRef.get().await() }.getOrNull()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        runCatching { docRef.get().await() }.getOrNull()
+                    }
+                    val canPartialUpdate = oldSnap == null ||
+                        (oldSnap.exists() &&
+                            oldSnap.getString("userId") == uid &&
+                            oldSnap.getTimestamp("createdAt") != null)
+                    if (canPartialUpdate) {
+                        val updateWrite = buildRestWriteObj(
+                            projectId = projectId,
+                            databaseId = databaseId,
+                            docRelativePath = docRef.path,
+                            fields = buildMemberRestFields(uid, cleanMember, includeOwner = false),
+                            serverTimestampFields = listOf("updatedAt"),
+                            updateMaskFields = listOf(
+                                "nia", "fullName", "gender", "birthPlace", "birthDate",
+                                "className", "regu", "roleInRegu", "address",
+                                "parentName", "parentPhone", "joinDate", "status",
+                                "photoUri", "qrCode"
+                            )
+                        )
+                        try {
+                            commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(updateWrite), idToken)
+                        } catch (restErr: Exception) {
+                            if (restErr is CancellationException) throw restErr
+                            if (isQuotaExceededError(restErr)) throw restErr
+                            if (restErr is FirebaseFirestoreException &&
+                                restErr.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+                            ) {
+                                throw restErr
+                            }
+                            if (oldSnap?.exists() == true) {
+                                val delArr = JSONArray().apply {
+                                    put(JSONObject().put("delete", restDocFullName(projectId, databaseId, docRef.path)))
+                                }
+                                runCatching { commitFirestoreWritesViaRest(projectId, databaseId, delArr, idToken) }
+                            }
+                            val createWrite = buildRestWriteObj(
+                                projectId = projectId,
+                                databaseId = databaseId,
+                                docRelativePath = docRef.path,
+                                fields = buildMemberRestFields(uid, cleanMember, includeOwner = true),
+                                serverTimestampFields = listOf("createdAt", "updatedAt")
+                            )
+                            commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(createWrite), idToken)
+                        }
+                    } else {
+                        if (oldSnap?.exists() == true) {
+                            val delArr = JSONArray().apply {
+                                put(JSONObject().put("delete", restDocFullName(projectId, databaseId, docRef.path)))
+                            }
+                            runCatching { commitFirestoreWritesViaRest(projectId, databaseId, delArr, idToken) }
+                        }
+                        val createWrite = buildRestWriteObj(
+                            projectId = projectId,
+                            databaseId = databaseId,
+                            docRelativePath = docRef.path,
+                            fields = buildMemberRestFields(uid, cleanMember, includeOwner = true),
+                            serverTimestampFields = listOf("createdAt", "updatedAt")
+                        )
+                        commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(createWrite), idToken)
+                    }
+                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
+                } else {
+                    withTimeout(12_000L) {
+                        try {
+                            docRef.update(cleanMember.toUpdateMap()).await()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: FirebaseFirestoreException) {
+                            if (isQuotaExceededError(e)) throw e
+                            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                                docRef.set(cleanMember.toCreateMap(uid)).await()
+                            } else {
+                                runCatching { docRef.delete().await() }
+                                docRef.set(cleanMember.toCreateMap(uid)).await()
+                            }
+                        } catch (e: Exception) {
+                            if (isQuotaExceededError(e)) throw e
+                            runCatching { docRef.delete().await() }
+                            docRef.set(cleanMember.toCreateMap(uid)).await()
+                        }
+                    }
+                }
+                cleanMember
+            }
+
+            // Link only unlinked/stale matching PIN accounts; skip unnecessary writes when already linked
             runCatching {
-                val staffDocs = userDoc(uid).collection("staffAccounts").get().await()
-                val validMemberIds = userDoc(uid).collection("members").get().await()
-                    .documents.map { it.id }.toSet()
-                val targetName = member.fullName.trim().replace(Regex("\\s+"), " ")
-                val targetNia = member.nia.trim()
-                staffDocs.documents.forEach { doc ->
-                    val acc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
-                    val accName = acc.fullName.trim().replace(Regex("\\s+"), " ")
-                    val accUser = normalizeMemberUsername(acc.username)
-                    val linkMissingOrStale = acc.linkedMemberId.isBlank() ||
-                        (validMemberIds.isNotEmpty() && acc.linkedMemberId !in validMemberIds)
-                    val nameOrNiaMatches = accName.equals(targetName, ignoreCase = true) ||
-                        accUser.equals(targetNia, ignoreCase = true)
-                    if ((acc.appRole == AppRole.ANGGOTA && linkMissingOrStale && nameOrNiaMatches) ||
-                        acc.linkedMemberId == savedMemberId
-                    ) {
-                        val updatedAcc = acc.copy(linkedMemberId = savedMemberId)
-                        if (acc.linkedMemberId != savedMemberId) {
+                val staffDocs = runCatching {
+                    userDoc(uid).collection("staffAccounts").get(Source.CACHE).await()
+                }.getOrElse {
+                    withTimeoutOrNull(3_000L) { userDoc(uid).collection("staffAccounts").get().await() }
+                }
+                if (staffDocs != null && !staffDocs.isEmpty) {
+                    val targetName = savedMember.fullName.trim().replace(Regex("\\s+"), " ")
+                    val targetNia = savedMember.nia.trim()
+                    staffDocs.documents.forEach { doc ->
+                        val acc = doc.toObject(StaffAccount::class.java)?.copy(id = doc.id) ?: return@forEach
+                        val accName = acc.fullName.trim().replace(Regex("\\s+"), " ")
+                        val accUser = normalizeMemberUsername(acc.username)
+                        val nameOrNiaMatches = accName.equals(targetName, ignoreCase = true) ||
+                            accUser.equals(targetNia, ignoreCase = true)
+                        if (acc.appRole == AppRole.ANGGOTA &&
+                            acc.linkedMemberId != savedMember.id &&
+                            acc.linkedMemberId.isBlank() &&
+                            nameOrNiaMatches
+                        ) {
+                            val updatedAcc = acc.copy(linkedMemberId = savedMember.id)
                             doc.reference.update(
                                 mapOf(
-                                    "linkedMemberId" to savedMemberId,
+                                    "linkedMemberId" to savedMember.id,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             ).await()
-                        }
-                        if (updatedAcc.username.length >= 2 && updatedAcc.pinCode.length >= 4) {
-                            upsertMemberLoginIndex(uid, doc.id, updatedAcc)
+                            if (updatedAcc.username.length >= 2 && updatedAcc.pinCode.length >= 4) {
+                                upsertMemberLoginIndex(uid, doc.id, updatedAcc)
+                            }
                         }
                     }
                 }
             }
+            Result.success(savedMember)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/members")
+            Result.failure(e)
         }
-        return saveRes.map { }
     }
 
     suspend fun deleteMember(id: String): Result<Unit> {
@@ -3167,6 +3363,31 @@ class BaristamaRepository(
         put("active", JSONObject().put("booleanValue", account.active))
     }
 
+    private fun buildMemberRestFields(
+        uid: String,
+        member: ScoutMember,
+        includeOwner: Boolean
+    ): JSONObject = JSONObject().apply {
+        if (includeOwner) {
+            put("userId", JSONObject().put("stringValue", uid))
+        }
+        put("nia", JSONObject().put("stringValue", member.nia))
+        put("fullName", JSONObject().put("stringValue", member.fullName))
+        put("gender", JSONObject().put("stringValue", member.gender))
+        put("birthPlace", JSONObject().put("stringValue", member.birthPlace))
+        put("birthDate", JSONObject().put("stringValue", member.birthDate))
+        put("className", JSONObject().put("stringValue", member.className))
+        put("regu", JSONObject().put("stringValue", member.regu))
+        put("roleInRegu", JSONObject().put("stringValue", member.roleInRegu))
+        put("address", JSONObject().put("stringValue", member.address))
+        put("parentName", JSONObject().put("stringValue", member.parentName))
+        put("parentPhone", JSONObject().put("stringValue", member.parentPhone))
+        put("joinDate", JSONObject().put("stringValue", member.joinDate))
+        put("status", JSONObject().put("stringValue", member.status))
+        put("photoUri", JSONObject().put("stringValue", member.photoUri))
+        put("qrCode", JSONObject().put("stringValue", member.qrCode))
+    }
+
     private suspend fun getFirebaseIdToken(forceRefresh: Boolean = false): String? {
         val user = auth.currentUser ?: return null
         return runCatching {
@@ -3249,10 +3470,20 @@ class BaristamaRepository(
                 if (statusCode == 403 || lowerErr.contains("permission_denied") || lowerErr.contains("missing or insufficient permissions")) {
                     val msg = runCatching {
                         JSONObject(errorBody).optJSONObject("error")?.optString("message").orEmpty()
-                    }.getOrDefault("").ifBlank { "Izin upload APK ditolak server." }
+                    }.getOrDefault("").ifBlank { "Izin akses ditolak server." }
                     throw FirebaseFirestoreException(msg, FirebaseFirestoreException.Code.PERMISSION_DENIED)
                 }
-                val isRetryable = statusCode == 408 || statusCode == 429 || statusCode >= 500
+                if (statusCode == 429 ||
+                    lowerErr.contains("quota exceeded") ||
+                    lowerErr.contains("free daily write") ||
+                    lowerErr.contains("resource_exhausted")
+                ) {
+                    throw FirebaseFirestoreException(
+                        "Kuota tulis harian server Firestore penuh sementara.",
+                        FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
+                    )
+                }
+                val isRetryable = statusCode == 408 || statusCode >= 500
                 if (!isRetryable || attempt >= maxAttempts - 1) {
                     val msg = runCatching {
                         JSONObject(errorBody).optJSONObject("error")?.optString("message").orEmpty()
@@ -3419,11 +3650,11 @@ class BaristamaRepository(
                 stream.use { input ->
                     val buffer = ByteArray(rawChunkBytes)
                     var chunkIdx = 0
-                    val batchParallel = 3
+                    val batchSize = 5 // ~3 MB per REST :commit (safe under 10 MB Firestore limit)
                     while (true) {
                         coroutineContext.ensureActive()
                         val chunkGroup = mutableListOf<Pair<Int, String>>()
-                        while (chunkGroup.size < batchParallel) {
+                        while (chunkGroup.size < batchSize) {
                             var filled = 0
                             while (filled < rawChunkBytes) {
                                 val n = input.read(buffer, filled, rawChunkBytes - filled)
@@ -3437,69 +3668,89 @@ class BaristamaRepository(
                         }
                         if (chunkGroup.isEmpty()) break
 
-                        coroutineScope {
-                            chunkGroup.map { (idx, b64) ->
-                                async {
+                        val activeToken = tokenRef.get()
+                        if (!activeToken.isNullOrBlank()) {
+                            val batchWrites = JSONArray().apply {
+                                chunkGroup.forEach { (idx, b64) ->
                                     val chunkDocRef = updateRef.collection("chunks").document(idx.toString())
-                                    val activeToken = tokenRef.get()
-                                    if (!activeToken.isNullOrBlank()) {
-                                        val chunkFields = JSONObject().apply {
-                                            put("userId", JSONObject().put("stringValue", uid))
-                                            put("updateId", JSONObject().put("stringValue", updateId))
-                                            put("chunkIndex", JSONObject().put("integerValue", idx.toString()))
-                                            put("chunkData", JSONObject().put("stringValue", b64))
-                                        }
-                                        val updatedToken = commitFirestoreDocViaRest(
+                                    val chunkFields = JSONObject().apply {
+                                        put("userId", JSONObject().put("stringValue", uid))
+                                        put("updateId", JSONObject().put("stringValue", updateId))
+                                        put("chunkIndex", JSONObject().put("integerValue", idx.toString()))
+                                        put("chunkData", JSONObject().put("stringValue", b64))
+                                    }
+                                    put(
+                                        buildRestWriteObj(
                                             projectId = projectId,
                                             databaseId = databaseId,
                                             docRelativePath = chunkDocRef.path,
                                             fields = chunkFields,
-                                            serverTimestampFields = listOf("createdAt"),
-                                            initialToken = activeToken
+                                            serverTimestampFields = listOf("createdAt")
                                         )
-                                        if (!updatedToken.isNullOrBlank()) {
-                                            tokenRef.set(updatedToken)
-                                        }
-                                    } else {
-                                        val chunkPayload = mapOf(
-                                            "userId" to uid,
-                                            "updateId" to updateId,
-                                            "chunkIndex" to idx,
-                                            "chunkData" to b64,
-                                            "createdAt" to FieldValue.serverTimestamp()
-                                        )
-                                        var attempt = 0
-                                        while (true) {
-                                            coroutineContext.ensureActive()
-                                            try {
-                                                withTimeout(30_000L) {
-                                                    chunkDocRef.set(chunkPayload).await()
-                                                }
-                                                break
-                                            } catch (e: TimeoutCancellationException) {
+                                    )
+                                }
+                            }
+                            val updatedToken = commitFirestoreWritesViaRest(
+                                projectId = projectId,
+                                databaseId = databaseId,
+                                writes = batchWrites,
+                                initialToken = activeToken
+                            )
+                            if (!updatedToken.isNullOrBlank()) {
+                                tokenRef.set(updatedToken)
+                            }
+                            val doneNow = uploadedCounter.addAndGet(chunkGroup.size).coerceAtMost(totalChunks)
+                            withContext(Dispatchers.Main) {
+                                onProgress(doneNow, totalChunks)
+                            }
+                        } else {
+                            coroutineScope {
+                                chunkGroup.chunked(3).forEach { sdkGroup ->
+                                    sdkGroup.map { (idx, b64) ->
+                                        async {
+                                            val chunkDocRef = updateRef.collection("chunks").document(idx.toString())
+                                            val chunkPayload = mapOf(
+                                                "userId" to uid,
+                                                "updateId" to updateId,
+                                                "chunkIndex" to idx,
+                                                "chunkData" to b64,
+                                                "createdAt" to FieldValue.serverTimestamp()
+                                            )
+                                            var attempt = 0
+                                            while (true) {
                                                 coroutineContext.ensureActive()
-                                                if (attempt >= 2) {
-                                                    throw IllegalStateException("Koneksi timeout saat mengunggah bagian APK #$idx.", e)
+                                                try {
+                                                    withTimeout(30_000L) {
+                                                        chunkDocRef.set(chunkPayload).await()
+                                                    }
+                                                    break
+                                                } catch (e: TimeoutCancellationException) {
+                                                    coroutineContext.ensureActive()
+                                                    if (attempt >= 2) {
+                                                        throw IllegalStateException("Koneksi timeout saat mengunggah bagian APK #$idx.", e)
+                                                    }
+                                                    attempt++
+                                                    delay(800L * attempt)
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (e: Exception) {
+                                                    val nonRetryable = isQuotaExceededError(e) || (
+                                                        e is FirebaseFirestoreException &&
+                                                            e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                                                        )
+                                                    if (nonRetryable || attempt >= 2) throw e
+                                                    attempt++
+                                                    delay(800L * attempt)
                                                 }
-                                                attempt++
-                                                delay(800L * attempt)
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                val isPermission = e is FirebaseFirestoreException &&
-                                                    e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
-                                                if (isPermission || attempt >= 2) throw e
-                                                attempt++
-                                                delay(800L * attempt)
+                                            }
+                                            val doneNow = uploadedCounter.incrementAndGet().coerceAtMost(totalChunks)
+                                            withContext(Dispatchers.Main) {
+                                                onProgress(doneNow, totalChunks)
                                             }
                                         }
-                                    }
-                                    val doneNow = uploadedCounter.incrementAndGet().coerceAtMost(totalChunks)
-                                    withContext(Dispatchers.Main) {
-                                        onProgress(doneNow, totalChunks)
-                                    }
+                                    }.awaitAll()
                                 }
-                            }.awaitAll()
+                            }
                         }
                     }
                 }
@@ -3563,7 +3814,7 @@ class BaristamaRepository(
             throw e
         } catch (e: Exception) {
             val partialRef = createdUpdateRef
-            if (partialRef != null) {
+            if (partialRef != null && !isQuotaExceededError(e)) {
                 withContext(kotlinx.coroutines.NonCancellable) {
                     runCatching {
                         withTimeoutOrNull(8_000L) {

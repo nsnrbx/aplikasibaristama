@@ -169,15 +169,10 @@ fun MainAppShell(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner, viewModel) {
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            viewModel.setSessionForegroundActive(true)
-        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME ->
-                    viewModel.setSessionForegroundActive(true)
-                Lifecycle.Event.ON_STOP ->
-                    viewModel.setSessionForegroundActive(false)
+                Lifecycle.Event.ON_START -> viewModel.setSessionForegroundActive(true)
+                Lifecycle.Event.ON_STOP -> viewModel.setSessionForegroundActive(false)
                 else -> Unit
             }
         }
