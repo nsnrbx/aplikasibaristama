@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,58 +26,49 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -80,99 +76,94 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppRole
-import com.example.data.model.ScoutMember
 import com.example.data.model.SkuSkkItem
 import com.example.ui.components.DeleteConfirmDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.FadeInBlock
 import com.example.ui.components.SectionHeader
-import com.example.ui.theme.ScoutGold
 import com.example.ui.theme.ScoutGoldContainer
 import com.example.ui.theme.ScoutOnGoldContainer
-import com.example.ui.theme.StatusAlpa
-import com.example.ui.theme.StatusHadir
 import com.example.ui.viewmodel.BaristamaViewModel
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 @Composable
 fun SkuSkkScreen(viewModel: BaristamaViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val activeRole by viewModel.activeRole.collectAsStateWithLifecycle()
-    val activePortalName by viewModel.activePortalName.collectAsStateWithLifecycle()
-    val linkedMemberId by viewModel.linkedMemberId.collectAsStateWithLifecycle()
-    val membersState by viewModel.membersState.collectAsStateWithLifecycle()
     val itemsState by viewModel.skuSkkItemsState.collectAsStateWithLifecycle()
-    val statusesState by viewModel.skuSkkStatusesState.collectAsStateWithLifecycle()
 
     val isManager = !viewModel.isMemberPinSession &&
         (activeRole == AppRole.ADMIN || activeRole == AppRole.PEMBINA)
-
-    val allMembers = (membersState as? UiState.Success)?.data.orEmpty()
-    val activeMembers = remember(allMembers) {
-        allMembers.filter { !it.isAlumni }.sortedBy { it.fullName.lowercase() }
-    }
-    val selectableMembers = if (activeMembers.isNotEmpty()) activeMembers else allMembers.sortedBy { it.fullName.lowercase() }
 
     val allItems = remember(itemsState) {
         ((itemsState as? UiState.Success)?.data.orEmpty())
             .sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() })
     }
-    val allStatuses = (statusesState as? UiState.Success)?.data.orEmpty()
 
-    var selectedMemberId by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(selectableMembers, linkedMemberId, isManager) {
-        if (!isManager) {
-            selectedMemberId = linkedMemberId
-        } else if (selectableMembers.isNotEmpty() && selectableMembers.none { it.id == selectedMemberId }) {
-            selectedMemberId = selectableMembers.first().id
-        }
-    }
-
-    val effectiveMemberId = if (isManager) selectedMemberId else linkedMemberId
-    val selectedMember = remember(allMembers, effectiveMemberId) {
-        allMembers.firstOrNull { it.id == effectiveMemberId }
-    }
-
-    var categoryFilter by rememberSaveable { mutableStateOf("Semua") }
-    val filteredItems = remember(allItems, categoryFilter) {
-        when (categoryFilter) {
+    var selectedCategory by rememberSaveable { mutableStateOf("") }
+    val filteredItems = remember(allItems, selectedCategory) {
+        when (selectedCategory) {
             "SKU" -> allItems.filter { it.category.equals("SKU", ignoreCase = true) }
             "SKK" -> allItems.filter { it.category.equals("SKK", ignoreCase = true) }
-            else -> allItems
+            else -> emptyList()
         }
     }
 
-    val statusByItemId = remember(allStatuses, effectiveMemberId) {
-        if (effectiveMemberId.isBlank()) emptyMap()
-        else allStatuses
-            .filter { it.memberId == effectiveMemberId }
-            .associateBy { it.itemId }
-    }
-
-    val passedCount = remember(filteredItems, statusByItemId) {
-        filteredItems.count { statusByItemId[it.id]?.passed == true }
-    }
-    val totalFiltered = filteredItems.size
-    val unpassedCount = (totalFiltered - passedCount).coerceAtLeast(0)
-    val passRatio = if (totalFiltered == 0) 0f else passedCount.toFloat() / totalFiltered.toFloat()
-
-    var showStudentPicker by remember { mutableStateOf(false) }
     var showAdjustCountDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<SkuSkkItem?>(null) }
     var showItemFormDialog by remember { mutableStateOf(false) }
     var pendingDeleteItem by remember { mutableStateOf<SkuSkkItem?>(null) }
+    var detailViewItem by remember { mutableStateOf<SkuSkkItem?>(null) }
+    var viewingPdfItem by remember { mutableStateOf<SkuSkkItem?>(null) }
+    var pendingPdfTargetItem by remember { mutableStateOf<SkuSkkItem?>(null) }
+    var uploadingRowId by remember { mutableStateOf<String?>(null) }
+
+    val rowPdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val target = pendingPdfTargetItem
+        pendingPdfTargetItem = null
+        if (uri != null && target != null) {
+            uploadingRowId = target.id
+            scope.launch {
+                try {
+                    val parsed = inspectSelectedPdf(context, uri)
+                    parsed.onSuccess { (name, pages, bytes) ->
+                        viewModel.saveSkuSkkItemWithPdf(
+                            item = target.copy(
+                                pdfFileName = name,
+                                pdfPageCount = pages
+                            ),
+                            pdfBytes = bytes
+                        )
+                    }.onFailure { err ->
+                        viewModel.showMessage(err.localizedMessage ?: "Berkas bukan PDF yang valid.")
+                    }
+                } finally {
+                    uploadingRowId = null
+                }
+            }
+        }
+    }
 
     val primaryColor = MaterialTheme.colorScheme.primary
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
-            if (isManager) {
+            if (isManager && selectedCategory.isNotBlank()) {
                 FloatingActionButton(
                     onClick = {
-                        val nextNo = (allItems.maxOfOrNull { it.orderNo } ?: 0L) + 1L
+                        val nextNo = (filteredItems.maxOfOrNull { it.orderNo } ?: 0L) + 1L
                         editingItem = SkuSkkItem(
                             orderNo = nextNo.coerceIn(1L, 500L),
-                            category = if (categoryFilter == "SKK") "SKK" else "SKU"
+                            category = selectedCategory
                         )
                         showItemFormDialog = true
                     },
@@ -180,7 +171,7 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                     contentColor = Color.White,
                     modifier = Modifier.testTag("sku_skk_fab_add")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Tambah Poin SKU & SKK")
+                    Icon(Icons.Rounded.Add, contentDescription = "Tambah Poin $selectedCategory")
                 }
             }
         }
@@ -195,224 +186,49 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
             item {
                 FadeInBlock {
                     SectionHeader(
-                        title = "Tabel Pengujian SKU & SKK",
+                        title = "Tabel Materi SKU & SKK",
                         subtitle = if (isManager) {
-                            "Pilih siswa, sesuaikan jumlah nomor tabel, dan validasi kelulusan tiap poin SKU/SKK secara langsung."
+                            "Pilih bilah SKU atau SKK untuk mengelola tabel poin, jumlah nomor, dan unggah PDF bahan ajar."
                         } else {
-                            "Pantau status kelulusan poin SKU & SKK akun Anda yang tersinkronisasi langsung dengan Pembina."
+                            "Pilih bilah SKU atau SKK terlebih dahulu untuk mempelajari poin dan membaca bahan ajar PDF."
                         }
                     )
                 }
             }
 
-            // Student selector (Admin/Pembina) or Synced Student Banner (Anggota)
+            // 2-Tab Selector: SKU | SKK (Default empty)
             item {
-                FadeInBlock(delayMillis = 20) {
-                    if (isManager) {
-                        OutlinedCard(
-                            onClick = { if (selectableMembers.isNotEmpty()) showStudentPicker = true },
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 60.dp)
-                                .testTag("sku_skk_student_selector")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    color = primaryColor.copy(alpha = 0.12f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Rounded.Badge,
-                                            contentDescription = "Siswa Terpilih",
-                                            tint = primaryColor
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = selectedMember?.fullName ?: "Belum ada data anggota",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = selectedMember?.let {
-                                            "NIA ${it.nia} • ${it.className} • ${it.regu}"
-                                        } ?: "Tambahkan anggota di menu Anggota terlebih dahulu",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (selectableMembers.isNotEmpty()) {
-                                    FilledTonalButton(
-                                        onClick = { showStudentPicker = true },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("sku_skk_pick_student_btn")
-                                    ) {
-                                        Text("Pilih Siswa", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                            }
-                        }
-                    } else if (effectiveMemberId.isBlank()) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Akun siswa ($activePortalName) belum tertaut ke Data Anggota KTA.",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                Text(
-                                    text = "Minta Admin menautkan akun login Anda di menu Anggota, lalu ketuk Sinkronkan di bawah.",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                OutlinedButton(
-                                    onClick = { viewModel.refreshStudentSessionSync() },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("sku_skk_student_sync_btn")
-                                ) {
-                                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Sinkronkan Akun Saya")
-                                }
-                            }
-                        }
-                    } else {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                            border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.35f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Rounded.Badge, contentDescription = null, tint = primaryColor)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = selectedMember?.fullName ?: activePortalName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = selectedMember?.let {
-                                            "NIA ${it.nia} • ${it.className} • ${it.regu}"
-                                        } ?: "Data kelulusan SKU & SKK tersinkronisasi",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Surface(
-                                    color = StatusHadir.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(999.dp)
-                                ) {
-                                    Text(
-                                        text = "Sinkron",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = StatusHadir,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Progress summary card
-            item {
-                FadeInBlock(delayMillis = 35) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Capaian Kelulusan ($categoryFilter)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "$passedCount Lulus • $unpassedCount Belum (dari $totalFiltered poin)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = primaryColor,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { passRatio },
-                                color = StatusHadir,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Category Filter & Admin Table Controls
-            item {
-                FadeInBlock(delayMillis = 50) {
+                FadeInBlock(delayMillis = 30) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf("Semua", "SKU", "SKK").forEach { cat ->
+                            listOf("SKU", "SKK").forEach { cat ->
+                                val isSelected = selectedCategory == cat
                                 FilterChip(
-                                    selected = categoryFilter == cat,
-                                    onClick = { categoryFilter = cat },
-                                    label = { Text(cat) },
-                                    leadingIcon = if (categoryFilter == cat) {
+                                    selected = isSelected,
+                                    onClick = { selectedCategory = cat },
+                                    label = {
+                                        Text(
+                                            text = cat,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    },
+                                    leadingIcon = if (isSelected) {
                                         { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
                                     } else null,
                                     modifier = Modifier
+                                        .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .testTag("sku_skk_filter_${cat.lowercase()}")
                                 )
                             }
                         }
-                        if (isManager) {
+                        if (isManager && selectedCategory.isNotBlank()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -426,14 +242,14 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                 ) {
                                     Icon(Icons.Rounded.FormatListNumbered, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Atur Jumlah (${allItems.size})")
+                                    Text("Atur Jumlah (${filteredItems.size})")
                                 }
                                 Button(
                                     onClick = {
-                                        val nextNo = (allItems.maxOfOrNull { it.orderNo } ?: 0L) + 1L
+                                        val nextNo = (filteredItems.maxOfOrNull { it.orderNo } ?: 0L) + 1L
                                         editingItem = SkuSkkItem(
                                             orderNo = nextNo.coerceIn(1L, 500L),
-                                            category = if (categoryFilter == "SKK") "SKK" else "SKU"
+                                            category = selectedCategory
                                         )
                                         showItemFormDialog = true
                                     },
@@ -453,22 +269,32 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                 }
             }
 
-            if (filteredItems.isEmpty()) {
+            if (selectedCategory.isBlank()) {
+                item {
+                    FadeInBlock {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.Checklist,
+                            title = "Pilih Kategori SKU atau SKK",
+                            subtitle = "Silakan pilih salah satu bilah (SKU atau SKK) di atas terlebih dahulu untuk membuka tabel materi dan bahan ajar PDF."
+                        )
+                    }
+                }
+            } else if (filteredItems.isEmpty()) {
                 item {
                     FadeInBlock {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             EmptyStatePanel(
                                 icon = Icons.Rounded.Checklist,
-                                title = "Belum ada poin SKU & SKK",
+                                title = "Belum ada poin $selectedCategory",
                                 subtitle = if (isManager) {
-                                    "Tambahkan baris poin secara manual atau gunakan tombol Atur Jumlah untuk membuat baris tabel otomatis."
+                                    "Tambahkan baris poin $selectedCategory secara manual atau gunakan tombol Atur Jumlah untuk membuat baris tabel otomatis."
                                 } else {
-                                    "Pembina belum menambahkan daftar poin SKU & SKK."
+                                    "Pembina belum menambahkan daftar poin & bahan ajar $selectedCategory."
                                 }
                             )
-                            if (isManager && allItems.isEmpty()) {
+                            if (isManager) {
                                 OutlinedButton(
-                                    onClick = { viewModel.seedDefaultSkuSkkRows() },
+                                    onClick = { viewModel.seedDefaultSkuSkkRows(selectedCategory) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
@@ -476,14 +302,14 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                 ) {
                                     Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Buat 8 Contoh Poin Awal SKU & SKK")
+                                    Text("Buat Contoh Poin Awal $selectedCategory")
                                 }
                             }
                         }
                     }
                 }
             } else {
-                // Table Header: No | POIN SKU | SUDAH | BELUM
+                // Table Header: No | POIN SKU/SKK | BAHAN AJAR
                 item {
                     Surface(
                         color = primaryColor,
@@ -507,7 +333,7 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                 modifier = Modifier.width(38.dp)
                             )
                             Text(
-                                text = "POIN SKU",
+                                text = "POIN $selectedCategory",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -516,20 +342,12 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                     .padding(horizontal = 8.dp)
                             )
                             Text(
-                                text = "SUDAH",
+                                text = "BAHAN AJAR",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.width(56.dp)
-                            )
-                            Text(
-                                text = "BELUM",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.width(56.dp)
+                                modifier = Modifier.width(126.dp)
                             )
                         }
                     }
@@ -540,20 +358,14 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                     items = filteredItems,
                     key = { it.id.ifBlank { "${it.orderNo}_${it.pointTitle}" } }
                 ) { item ->
-                    val isPassed = statusByItemId[item.id]?.passed == true
-                    val canValidate = isManager && effectiveMemberId.isNotBlank()
-                    val rowBg = if (isPassed) {
-                        StatusHadir.copy(alpha = 0.06f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    }
+                    val isUploadingThis = uploadingRowId == item.id
 
                     Surface(
-                        color = rowBg,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (isPassed) StatusHadir.copy(alpha = 0.35f)
+                            if (item.hasPdf) primaryColor.copy(alpha = 0.28f)
                             else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
@@ -566,7 +378,7 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                 .padding(horizontal = 8.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // No
+                            // Column 1: No
                             Text(
                                 text = item.orderNo.toString(),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -576,21 +388,19 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                 modifier = Modifier.width(38.dp)
                             )
 
-                            // POIN SKU + Category Tag + Admin Edit trigger
+                            // Column 2: POIN SKU + Note + Category + Edit/Detail trigger
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .then(
+                                    .clickable {
                                         if (isManager) {
-                                            Modifier.clickable {
-                                                editingItem = item
-                                                showItemFormDialog = true
-                                            }
+                                            editingItem = item
+                                            showItemFormDialog = true
                                         } else {
-                                            Modifier
+                                            detailViewItem = item
                                         }
-                                    )
+                                    }
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -600,6 +410,15 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                if (item.materialNote.isNotBlank()) {
+                                    Text(
+                                        text = item.materialNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -640,37 +459,162 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                 }
                             }
 
-                            // SUDAH dot selector
-                            ValidationDotCell(
-                                isSelected = isPassed,
-                                activeColor = StatusHadir,
-                                enabled = canValidate,
-                                description = "Sudah lulus ${item.pointTitle}",
-                                tag = "sku_skk_dot_sudah_${item.id}",
-                                onClick = {
-                                    viewModel.setStudentSkuSkkStatus(
-                                        memberId = effectiveMemberId,
-                                        itemId = item.id,
-                                        passed = true
+                            // Column 3: BAHAN AJAR (Read PDF + Admin Upload/Replace PDF)
+                            Column(
+                                modifier = Modifier
+                                    .width(126.dp)
+                                    .padding(start = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isUploadingThis) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    Text(
+                                        text = "Memproses PDF...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = primaryColor
                                     )
-                                }
-                            )
+                                } else {
+                                    if (item.hasPdf) {
+                                        Surface(
+                                            onClick = { viewingPdfItem = item },
+                                            color = primaryColor.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.35f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("sku_skk_open_pdf_${item.id}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.PictureAsPdf,
+                                                        contentDescription = "Baca PDF ${item.pdfFileName}",
+                                                        tint = primaryColor,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Baca PDF",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = primaryColor
+                                                    )
+                                                }
+                                                val pdfMeta = buildString {
+                                                    append(item.pdfFileName.ifBlank { "materi.pdf" })
+                                                    if (item.pdfPageCount > 0L) {
+                                                        append(" • ${item.pdfPageCount} hal")
+                                                    }
+                                                }
+                                                Text(
+                                                    text = pdfMeta,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
 
-                            // BELUM dot selector
-                            ValidationDotCell(
-                                isSelected = !isPassed && effectiveMemberId.isNotBlank(),
-                                activeColor = StatusAlpa,
-                                enabled = canValidate,
-                                description = "Belum lulus ${item.pointTitle}",
-                                tag = "sku_skk_dot_belum_${item.id}",
-                                onClick = {
-                                    viewModel.setStudentSkuSkkStatus(
-                                        memberId = effectiveMemberId,
-                                        itemId = item.id,
-                                        passed = false
-                                    )
+                                    if (isManager) {
+                                        Surface(
+                                            onClick = {
+                                                pendingPdfTargetItem = item
+                                                rowPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            color = if (item.hasPdf) {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            } else {
+                                                primaryColor.copy(alpha = 0.1f)
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (item.hasPdf) MaterialTheme.colorScheme.outlineVariant
+                                                else primaryColor.copy(alpha = 0.35f)
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("sku_skk_upload_pdf_${item.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.UploadFile,
+                                                    contentDescription = if (item.hasPdf) "Ganti PDF Bahan Ajar" else "Upload PDF Bahan Ajar",
+                                                    tint = primaryColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (item.hasPdf) "Ganti PDF" else "Upload PDF",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = primaryColor
+                                                )
+                                            }
+                                        }
+                                    } else if (!item.hasPdf) {
+                                        if (item.materialNote.isNotBlank()) {
+                                            Surface(
+                                                onClick = { detailViewItem = item },
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("sku_skk_note_btn_${item.id}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Description,
+                                                        contentDescription = "Lihat Ringkasan",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "Ringkasan",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "Belum ada PDF",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -680,25 +624,14 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
         }
     }
 
-    if (showStudentPicker && isManager) {
-        StudentPickerDialog(
-            members = selectableMembers,
-            selectedMemberId = effectiveMemberId,
-            onDismiss = { showStudentPicker = false },
-            onSelect = { member ->
-                selectedMemberId = member.id
-                showStudentPicker = false
-            }
-        )
-    }
-
-    if (showAdjustCountDialog && isManager) {
+    if (showAdjustCountDialog && isManager && selectedCategory.isNotBlank()) {
         AdjustRowCountDialog(
-            currentCount = allItems.size,
-            defaultCategory = if (categoryFilter == "SKK") "SKK" else "SKU",
+            currentCount = filteredItems.size,
+            defaultCategory = selectedCategory,
             onDismiss = { showAdjustCountDialog = false },
             onApply = { targetCount, cat ->
                 viewModel.adjustSkuSkkRowCount(targetCount = targetCount, category = cat)
+                selectedCategory = cat
                 showAdjustCountDialog = false
             }
         )
@@ -708,10 +641,16 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
     if (showItemFormDialog && formSeed != null && isManager) {
         SkuSkkItemFormDialog(
             initial = formSeed,
+            onError = { msg -> viewModel.showMessage(msg) },
             onDismiss = { showItemFormDialog = false },
-            onSave = { updatedItem ->
-                viewModel.saveSkuSkkItem(updatedItem)
-                showItemFormDialog = false
+            onSave = { updatedItem, pdfBytes, removeExistingPdf ->
+                viewModel.saveSkuSkkItemWithPdf(
+                    item = updatedItem,
+                    pdfBytes = pdfBytes,
+                    removeExistingPdf = removeExistingPdf
+                ) { ok ->
+                    if (ok) showItemFormDialog = false
+                }
             },
             onRequestDelete = if (formSeed.id.isNotBlank()) {
                 {
@@ -724,10 +663,75 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
         )
     }
 
+    detailViewItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { detailViewItem = null },
+            title = { Text("${item.category.ifBlank { "SKU" }} • No. ${item.orderNo}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = item.pointTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (item.materialNote.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = item.materialNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    if (item.hasPdf) {
+                        Button(
+                            onClick = {
+                                detailViewItem = null
+                                viewingPdfItem = item
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Buka PDF Bahan Ajar")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { detailViewItem = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Tutup")
+                }
+            }
+        )
+    }
+
+    viewingPdfItem?.let { pdfItem ->
+        PdfReaderModalDialog(
+            title = "${pdfItem.category.ifBlank { "SKU" }} No. ${pdfItem.orderNo} — ${pdfItem.pointTitle}",
+            fileName = pdfItem.pdfFileName.ifBlank { "bahan_ajar_sku.pdf" },
+            cacheKey = "sku_${pdfItem.id}_${pdfItem.pdfFileName}",
+            onLoadBytes = { viewModel.loadSkuPdfBytes(pdfItem) },
+            onDismiss = { viewingPdfItem = null }
+        )
+    }
+
     pendingDeleteItem?.let { target ->
         DeleteConfirmDialog(
             title = "Hapus Poin SKU & SKK?",
-            message = "Baris No. ${target.orderNo} (\"${target.pointTitle}\") dan data kelulusannya untuk semua siswa akan dihapus.",
+            message = "Baris No. ${target.orderNo} (\"${target.pointTitle}\") beserta bahan ajar PDF-nya akan dihapus.",
             onDismiss = { pendingDeleteItem = null },
             onConfirm = {
                 viewModel.deleteSkuSkkItem(target.id)
@@ -735,166 +739,6 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
             }
         )
     }
-}
-
-@Composable
-private fun ValidationDotCell(
-    isSelected: Boolean,
-    activeColor: Color,
-    enabled: Boolean,
-    description: String,
-    tag: String,
-    onClick: () -> Unit
-) {
-    val ringColor = if (isSelected) activeColor else MaterialTheme.colorScheme.outline
-    Box(
-        modifier = Modifier
-            .width(56.dp)
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .semantics {
-                selected = isSelected
-                contentDescription = description
-            }
-            .testTag(tag),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(if (isSelected) activeColor.copy(alpha = 0.14f) else Color.Transparent)
-                .border(2.dp, ringColor, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(activeColor)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StudentPickerDialog(
-    members: List<ScoutMember>,
-    selectedMemberId: String,
-    onDismiss: () -> Unit,
-    onSelect: (ScoutMember) -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    val filtered = remember(members, query) {
-        val q = query.trim()
-        if (q.isBlank()) members
-        else members.filter {
-            it.fullName.contains(q, ignoreCase = true) ||
-                it.nia.contains(q, ignoreCase = true) ||
-                it.regu.contains(q, ignoreCase = true) ||
-                it.className.contains(q, ignoreCase = true)
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Pilih Siswa untuk Diuji / Validasi") },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Cari nama, NIA, regu, atau kelas...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (query.isNotBlank()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Bersihkan")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("sku_skk_student_search_input")
-                )
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 300.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(filtered, key = { it.id }) { m ->
-                        val isSelected = m.id == selectedMemberId
-                        Surface(
-                            onClick = { onSelect(m) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLowest
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("sku_skk_student_option_${m.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = m.fullName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "NIA ${m.nia} • ${m.className} • ${m.regu}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = "Terpilih",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Tutup")
-            }
-        }
-    )
 }
 
 @Composable
@@ -961,12 +805,17 @@ private fun AdjustRowCountDialog(
                         Icon(Icons.Rounded.Add, contentDescription = "Tambah jumlah")
                     }
                 }
+                Text(
+                    text = "Jenis default untuk baris tambahan baru:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("SKU", "SKK").forEach { cat ->
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
-                            label = { Text("Baris Baru: $cat") },
+                            label = { Text(cat) },
                             modifier = Modifier.heightIn(min = 48.dp)
                         )
                     }
@@ -998,20 +847,58 @@ private fun AdjustRowCountDialog(
 @Composable
 private fun SkuSkkItemFormDialog(
     initial: SkuSkkItem,
+    onError: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (SkuSkkItem) -> Unit,
+    onSave: (SkuSkkItem, ByteArray?, Boolean) -> Unit,
     onRequestDelete: (() -> Unit)?
 ) {
-    var orderNoText by remember(initial) { mutableStateOf(initial.orderNo.coerceIn(1L, 500L).toString()) }
-    var pointTitle by remember(initial) { mutableStateOf(initial.pointTitle) }
-    var category by remember(initial) { mutableStateOf(if (initial.category.equals("SKK", ignoreCase = true)) "SKK" else "SKU") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val primaryColor = MaterialTheme.colorScheme.primary
 
-    val parsedNo = orderNoText.toLongOrNull()?.coerceIn(1L, 500L)
-    val canSave = parsedNo != null && pointTitle.trim().isNotEmpty()
+    var orderText by remember(initial.id, initial.orderNo) { mutableStateOf(initial.orderNo.coerceAtLeast(1L).toString()) }
+    var category by remember(initial.id, initial.category) {
+        mutableStateOf(if (initial.category.equals("SKK", ignoreCase = true)) "SKK" else "SKU")
+    }
+    var titleText by remember(initial.id, initial.pointTitle) { mutableStateOf(initial.pointTitle) }
+    var materialNote by remember(initial.id, initial.materialNote) { mutableStateOf(initial.materialNote) }
+    var pdfFileName by remember(initial.id, initial.pdfFileName) { mutableStateOf(initial.pdfFileName) }
+    var pdfPageCount by remember(initial.id, initial.pdfPageCount) { mutableLongStateOf(initial.pdfPageCount) }
+    var selectedPdfBytes by remember(initial.id) { mutableStateOf<ByteArray?>(null) }
+    var removeExistingPdf by remember(initial.id) { mutableStateOf(false) }
+    var isReadingPdf by remember { mutableStateOf(false) }
+
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isReadingPdf = true
+                try {
+                    val parsed = inspectSelectedPdf(context, uri)
+                    parsed.onSuccess { (name, pages, bytes) ->
+                        pdfFileName = name
+                        pdfPageCount = pages
+                        selectedPdfBytes = bytes
+                        removeExistingPdf = false
+                    }.onFailure { err ->
+                        onError(err.localizedMessage ?: "Berkas bukan PDF yang valid.")
+                    }
+                } finally {
+                    isReadingPdf = false
+                }
+            }
+        }
+    }
+
+    val orderNo = orderText.toLongOrNull()?.coerceIn(1L, 500L)
+    val canSave = orderNo != null && titleText.trim().isNotEmpty() && !isReadingPdf
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "Tambah Poin SKU & SKK" else "Sunting Poin SKU & SKK") },
+        onDismissRequest = { if (!isReadingPdf) onDismiss() },
+        title = {
+            Text(if (initial.id.isBlank()) "Tambah Poin SKU & SKK" else "Sunting Poin No. ${initial.orderNo}")
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -1019,10 +906,14 @@ private fun SkuSkkItemFormDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     OutlinedTextField(
-                        value = orderNoText,
-                        onValueChange = { raw -> orderNoText = raw.filter { it.isDigit() }.take(3) },
+                        value = orderText,
+                        onValueChange = { raw -> orderText = raw.filter { it.isDigit() }.take(3) },
                         label = { Text("No") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1031,19 +922,15 @@ private fun SkuSkkItemFormDialog(
                             .testTag("sku_skk_form_order_input")
                     )
                     Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         listOf("SKU", "SKK").forEach { cat ->
                             FilterChip(
                                 selected = category == cat,
                                 onClick = { category = cat },
                                 label = { Text(cat) },
-                                leadingIcon = if (category == cat) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null,
                                 modifier = Modifier
-                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("sku_skk_form_cat_${cat.lowercase()}")
                             )
@@ -1051,22 +938,102 @@ private fun SkuSkkItemFormDialog(
                     }
                 }
                 OutlinedTextField(
-                    value = pointTitle,
-                    onValueChange = { pointTitle = it.take(500) },
+                    value = titleText,
+                    onValueChange = { titleText = it },
                     label = { Text("Isi POIN SKU / SKK") },
-                    placeholder = { Text("Contoh: Mampu membuat simpul mati dan pangkal") },
+                    placeholder = { Text("Contoh: Mampu membuat simpul mati, pangkal, dan jangkar") },
                     minLines = 2,
-                    maxLines = 5,
+                    maxLines = 4,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("sku_skk_form_title_input")
                 )
+                OutlinedTextField(
+                    value = materialNote,
+                    onValueChange = { materialNote = it },
+                    label = { Text("Ringkasan Bahan Ajar (Opsional)") },
+                    placeholder = { Text("Contoh: Pelajari langkah simpul dasar halaman 1–4") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sku_skk_form_note_input")
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Lampiran PDF Bahan Ajar",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Unggah file PDF bahan ajar agar siswa dapat membaca materinya langsung dari tabel SKU & SKK.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
+                                onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                                enabled = !isReadingPdf,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sku_skk_form_pick_pdf")
+                            ) {
+                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (pdfFileName.isBlank()) "Pilih File PDF" else "Ganti PDF")
+                            }
+                            if (pdfFileName.isNotBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        pdfFileName = ""
+                                        pdfPageCount = 0L
+                                        selectedPdfBytes = null
+                                        removeExistingPdf = true
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Hapus")
+                                }
+                            }
+                        }
+                        if (isReadingPdf) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = "Memproses berkas PDF...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = primaryColor
+                            )
+                        }
+                        if (pdfFileName.isNotBlank()) {
+                            val pageInfo = if (pdfPageCount > 0L) " ($pdfPageCount halaman)" else ""
+                            Text(
+                                text = "Terlampir: $pdfFileName$pageInfo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = primaryColor,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
                 if (onRequestDelete != null) {
-                    HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
-                    OutlinedButton(
+                    TextButton(
                         onClick = onRequestDelete,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -1082,14 +1049,16 @@ private fun SkuSkkItemFormDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val no = parsedNo ?: return@Button
-                    onSave(
-                        initial.copy(
-                            orderNo = no,
-                            pointTitle = pointTitle.trim(),
-                            category = category
-                        )
+                    val cleanNo = orderNo ?: return@Button
+                    val updated = initial.copy(
+                        orderNo = cleanNo,
+                        category = category,
+                        pointTitle = titleText.trim(),
+                        materialNote = materialNote.trim(),
+                        pdfFileName = if (removeExistingPdf && selectedPdfBytes == null) "" else pdfFileName,
+                        pdfPageCount = if (removeExistingPdf && selectedPdfBytes == null) 0L else pdfPageCount
                     )
+                    onSave(updated, selectedPdfBytes, removeExistingPdf && selectedPdfBytes == null)
                 },
                 enabled = canSave,
                 modifier = Modifier
@@ -1102,10 +1071,58 @@ private fun SkuSkkItemFormDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                enabled = !isReadingPdf,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text("Batal")
             }
         }
     )
+}
+
+private suspend fun inspectSelectedPdf(
+    context: Context,
+    uri: Uri
+): Result<Triple<String, Long, ByteArray>> = withContext(Dispatchers.IO) {
+    try {
+        val displayName = resolveSkuPdfName(context, uri)
+            .ifBlank { "bahan_ajar_sku.pdf" }
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("Gagal membaca berkas PDF yang dipilih.")
+        require(bytes.size <= 16 * 1024 * 1024) {
+            "Ukuran PDF maksimal 16 MB."
+        }
+        val hasPdfSignature = bytes.size >= 5 &&
+            bytes[0] == '%'.code.toByte() &&
+            bytes[1] == 'P'.code.toByte() &&
+            bytes[2] == 'D'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte()
+        require(hasPdfSignature) {
+            "Berkas yang dipilih bukan dokumen PDF yang valid."
+        }
+        val tempFile = File(context.cacheDir, "inspect_sku_${System.currentTimeMillis()}.pdf")
+        val pages = withTimeoutOrNull(6_000L) {
+            runCatching {
+                tempFile.writeBytes(bytes)
+                ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer -> renderer.pageCount.toLong() }
+                }
+            }.getOrNull()
+        } ?: 0L
+        runCatching { tempFile.delete() }
+        Result.success(Triple(displayName, pages, bytes))
+    } catch (t: Throwable) {
+        Result.failure(Exception(t.localizedMessage ?: "Berkas PDF tidak dapat diproses."))
+    }
+}
+
+private fun resolveSkuPdfName(context: Context, uri: Uri): String {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx).orEmpty() else ""
+            } else ""
+        }.orEmpty()
+    }.getOrDefault("")
 }

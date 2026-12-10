@@ -10,6 +10,7 @@ import com.example.data.firebase.BaristamaRepository
 import com.example.data.firebase.MemberLoginOutcome
 import com.example.data.local.CachedPortalSnapshot
 import com.example.data.local.LocalPortalCache
+import com.example.data.local.PendingLocalOverrides
 import com.example.data.model.Achievement
 import com.example.data.model.AgendaEvent
 import com.example.data.model.Announcement
@@ -112,10 +113,8 @@ class BaristamaViewModel(
 
     private val _latestPinAccount = MutableStateFlow(initialPinAccount)
     private var isSessionForeground = false
-    private var heartbeatJob: Job? = null
     private var lastPresenceSentAtMs = 0L
     private var lastPresenceOnlineState: Boolean? = null
-    private var startupMaintenanceDone = false
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -131,20 +130,39 @@ class BaristamaViewModel(
 
     private var apkTransferJob: Job? = null
 
-    private val pendingLocalMembers = MutableStateFlow<Map<String, ScoutMember>>(emptyMap())
-    private val pendingLocalStaffAccounts = MutableStateFlow<Map<String, StaffAccount>>(emptyMap())
-
     private val cacheLock = Any()
     private val _cachedSnapshot = MutableStateFlow(portalCache.load())
+    private val _pendingOverrides = MutableStateFlow(
+        portalCache.loadPending().let { loaded ->
+            if (currentUserId.isNotBlank() && loaded.hostUserId.isNotBlank() && loaded.hostUserId != currentUserId) {
+                PendingLocalOverrides(
+                    hostUserId = currentUserId,
+                    seededHostUids = loaded.seededHostUids,
+                    syncedVersionByUid = loaded.syncedVersionByUid
+                )
+            } else {
+                loaded.copy(hostUserId = currentUserId.ifBlank { loaded.hostUserId })
+            }
+        }
+    )
     private val _cacheDirtyCounter = MutableStateFlow(0L)
+    private val _pendingDirtyCounter = MutableStateFlow(0L)
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             _cacheDirtyCounter.collectLatest { count ->
                 if (count <= 0L) return@collectLatest
-                delay(450L)
+                delay(400L)
                 val latest = synchronized(cacheLock) { _cachedSnapshot.value }
                 portalCache.save(latest)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _pendingDirtyCounter.collectLatest { count ->
+                if (count <= 0L) return@collectLatest
+                delay(200L)
+                val latest = synchronized(cacheLock) { _pendingOverrides.value }
+                portalCache.savePending(latest)
             }
         }
     }
@@ -156,6 +174,40 @@ class BaristamaViewModel(
             _cachedSnapshot.value = updated
             _cacheDirtyCounter.value = _cacheDirtyCounter.value + 1L
         }
+    }
+
+    private fun updatePendingOverrides(transform: (PendingLocalOverrides) -> PendingLocalOverrides) {
+        synchronized(cacheLock) {
+            val current = _pendingOverrides.value
+            val updated = transform(current)
+            if (updated == current) return
+            _pendingOverrides.value = updated
+            _pendingDirtyCounter.value = _pendingDirtyCounter.value + 1L
+        }
+    }
+
+    private fun <T> applyOverrides(
+        base: List<T>,
+        idOf: (T) -> String,
+        upserted: Map<String, T>,
+        deletedIds: Set<String>
+    ): List<T> {
+        if (upserted.isEmpty() && deletedIds.isEmpty()) return base
+        return base.filterNot { idOf(it) in deletedIds || idOf(it) in upserted } + upserted.values
+    }
+
+    private fun isLocalFallbackEligible(err: Throwable?): Boolean {
+        if (err == null) return false
+        if (repository.isQuotaExceededError(err)) return true
+        val firestoreErr = generateSequence(err) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+            firestoreErr?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED
+        ) {
+            return false
+        }
+        return err !is IllegalArgumentException
     }
 
     private fun <T> Flow<List<T>>.toSafeStateFlow(
@@ -207,16 +259,18 @@ class BaristamaViewModel(
     )
     val staffAccountsState: StateFlow<UiState<List<StaffAccount>>> = combine(
         rawStaffAccountsState,
-        pendingLocalStaffAccounts
+        _pendingOverrides
     ) { state, pending ->
-        if (pending.isEmpty() || state !is UiState.Success) state
+        if (state !is UiState.Success || (pending.upsertedStaff.isEmpty() && pending.deletedStaffIds.isEmpty())) state
         else {
             val base = state.data.filterNot { acc ->
-                acc.id in pending || pending.values.any { p ->
-                    p.linkedMemberId.isNotBlank() && p.linkedMemberId == acc.linkedMemberId
-                }
+                acc.id in pending.deletedStaffIds ||
+                    acc.id in pending.upsertedStaff ||
+                    pending.upsertedStaff.values.any { p ->
+                        p.linkedMemberId.isNotBlank() && p.linkedMemberId == acc.linkedMemberId
+                    }
             }
-            UiState.Success(base + pending.values)
+            UiState.Success(base + pending.upsertedStaff.values)
         }
     }.stateIn(
         scope = viewModelScope,
@@ -247,112 +301,162 @@ class BaristamaViewModel(
     }
     val membersState: StateFlow<UiState<List<ScoutMember>>> = combine(
         rawMembersState,
-        pendingLocalMembers
+        _pendingOverrides
     ) { state, pending ->
-        if (pending.isEmpty() || state !is UiState.Success) state
-        else {
-            val base = state.data.filterNot { it.id in pending }
-            UiState.Success(base + pending.values)
-        }
+        if (state !is UiState.Success || (pending.upsertedMembers.isEmpty() && pending.deletedMemberIds.isEmpty())) state
+        else UiState.Success(applyOverrides(state.data, { it.id }, pending.upsertedMembers, pending.deletedMemberIds))
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = rawMembersState.value
     )
-    val sessionsState = repository.observeAttendanceSessions(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+
+    private val rawSessionsState = repository.observeAttendanceSessions(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "sesi absensi",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.sessions },
         onSync = { snap, list -> snap.copy(sessions = list) }
     )
-    val recordsState = repository.observeAttendanceRecords(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+    val sessionsState: StateFlow<UiState<List<AttendanceSession>>> = combine(rawSessionsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedSessions.isEmpty() && p.deletedSessionIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedSessions, p.deletedSessionIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawSessionsState.value)
+
+    private val rawRecordsState = repository.observeAttendanceRecords(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "catatan absensi",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.records },
         onSync = { snap, list -> snap.copy(records = list) }
     )
-    val materialsState = repository.observeLearningMaterials(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+    val recordsState: StateFlow<UiState<List<AttendanceRecord>>> = combine(rawRecordsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedRecords.isEmpty() && p.deletedRecordIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedRecords, p.deletedRecordIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawRecordsState.value)
+
+    private val rawMaterialsState = repository.observeLearningMaterials(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "bahan ajar",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.materials },
         onSync = { snap, list -> snap.copy(materials = list) }
     )
-    val quizQuestionsState = repository.observeQuizQuestions(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+    val materialsState: StateFlow<UiState<List<LearningMaterial>>> = combine(rawMaterialsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedMaterials.isEmpty() && p.deletedMaterialIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedMaterials, p.deletedMaterialIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawMaterialsState.value)
+
+    private val rawQuizQuestionsState = repository.observeQuizQuestions(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "soal kuis",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.quizQuestions },
         onSync = { snap, list -> snap.copy(quizQuestions = list) }
     )
+    val quizQuestionsState: StateFlow<UiState<List<QuizQuestion>>> = combine(rawQuizQuestionsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedQuestions.isEmpty() && p.deletedQuestionIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedQuestions, p.deletedQuestionIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawQuizQuestionsState.value)
+
     val quizAttemptsState = repository.observeQuizAttempts(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "riwayat kuis",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.quizAttempts },
         onSync = { snap, list -> snap.copy(quizAttempts = list) }
     )
-    val agendaState = repository.observeAgendaEvents(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+
+    private val rawAgendaState = repository.observeAgendaEvents(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "agenda",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.agendaEvents },
         onSync = { snap, list -> snap.copy(agendaEvents = list) }
     )
-    val assessmentsState = repository.observeAssessments(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+    val agendaState: StateFlow<UiState<List<AgendaEvent>>> = combine(rawAgendaState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedAgenda.isEmpty() && p.deletedAgendaIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedAgenda, p.deletedAgendaIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawAgendaState.value)
+
+    private val rawAssessmentsState = repository.observeAssessments(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "penilaian",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.assessments },
         onSync = { snap, list -> snap.copy(assessments = list) }
     )
-    val skuSkkItemsState = repository.observeSkuSkkItems(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
-        tag = "daftar poin SKU & SKK",
-        allowOnlineRead = currentUserId.isNotBlank(),
-        cacheSelector = { it.skuSkkItems },
-        onSync = { snap, list -> snap.copy(skuSkkItems = list) }
-    )
-    val skuSkkStatusesState = repository.observeSkuSkkStatuses(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
-        tag = "status kelulusan SKU & SKK",
-        allowOnlineRead = currentUserId.isNotBlank(),
-        cacheSelector = { it.skuSkkStatuses },
-        onSync = { snap, list -> snap.copy(skuSkkStatuses = list) }
-    )
-    val achievementsState = repository.observeAchievements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+    val assessmentsState: StateFlow<UiState<List<MemberAssessment>>> = combine(rawAssessmentsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedAssessments.isEmpty() && p.deletedAssessmentIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedAssessments, p.deletedAssessmentIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawAssessmentsState.value)
+
+    // SKU & SKK: purely local editable table with PDF learning materials (zero Firestore reads/writes)
+    val skuSkkItemsState: StateFlow<UiState<List<SkuSkkItem>>> = _cachedSnapshot
+        .map<CachedPortalSnapshot, UiState<List<SkuSkkItem>>> { snap ->
+            UiState.Success(snap.skuSkkItems.sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() }))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Success(_cachedSnapshot.value.skuSkkItems.sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() }))
+        )
+
+    private val rawAchievementsState = repository.observeAchievements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "prestasi",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.achievements },
         onSync = { snap, list -> snap.copy(achievements = list) }
     )
-    val inventoryState = repository.observeInventoryItems(currentUserId).toSafeStateFlow(
+    val achievementsState: StateFlow<UiState<List<Achievement>>> = combine(rawAchievementsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedAchievements.isEmpty() && p.deletedAchievementIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedAchievements, p.deletedAchievementIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawAchievementsState.value)
+
+    private val rawInventoryState = repository.observeInventoryItems(currentUserId).toSafeStateFlow(
         tag = "inventaris",
         allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.inventoryItems },
         onSync = { snap, list -> snap.copy(inventoryItems = list) }
     )
+    val inventoryState: StateFlow<UiState<List<InventoryItem>>> = combine(rawInventoryState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedInventory.isEmpty() && p.deletedInventoryIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedInventory, p.deletedInventoryIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawInventoryState.value)
+
     val transactionsState = repository.observeInventoryTransactions(currentUserId).toSafeStateFlow(
         tag = "transaksi inventaris",
         allowOnlineRead = currentUserId.isNotBlank() && !isMemberPinSession,
         cacheSelector = { it.inventoryTransactions },
         onSync = { snap, list -> snap.copy(inventoryTransactions = list) }
     )
-    val galleryState = repository.observeGalleryPhotos(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+
+    private val rawGalleryState = repository.observeGalleryPhotos(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "galeri",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.galleryPhotos },
         onSync = { snap, list -> snap.copy(galleryPhotos = list) }
     )
-    val announcementsState = repository.observeAnnouncements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+    val galleryState: StateFlow<UiState<List<GalleryPhoto>>> = combine(rawGalleryState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedGallery.isEmpty() && p.deletedGalleryIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedGallery, p.deletedGalleryIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawGalleryState.value)
+
+    private val rawAnnouncementsState = repository.observeAnnouncements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "pengumuman",
         allowOnlineRead = currentUserId.isNotBlank(),
         cacheSelector = { it.announcements },
         onSync = { snap, list -> snap.copy(announcements = list) }
     )
+    val announcementsState: StateFlow<UiState<List<Announcement>>> = combine(rawAnnouncementsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success || (p.upsertedAnnouncements.isEmpty() && p.deletedAnnouncementIds.isEmpty())) s
+        else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedAnnouncements, p.deletedAnnouncementIds))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawAnnouncementsState.value)
 
-    private val _appConfigLocal = MutableStateFlow(_cachedSnapshot.value.appConfig)
+    private val _appConfigLocal = MutableStateFlow(_pendingOverrides.value.appConfigOverride ?: _cachedSnapshot.value.appConfig)
     val appConfigState: StateFlow<BaristamaAppConfig> = if (currentUserId.isNotBlank()) {
-        repository.observeAppConfig(currentUserId, allowStudentRead = isMemberPinSession)
-            .map { list ->
-                val cfg = list.firstOrNull { it.id == "main" } ?: list.firstOrNull() ?: _appConfigLocal.value
+        combine(
+            repository.observeAppConfig(currentUserId, allowStudentRead = isMemberPinSession),
+            _pendingOverrides
+        ) { list, pending ->
+            pending.appConfigOverride ?: (list.firstOrNull { it.id == "main" } ?: list.firstOrNull() ?: _appConfigLocal.value).also { cfg ->
                 _appConfigLocal.value = cfg
                 updatePortalSnapshot { it.copy(appConfig = cfg) }
-                cfg
             }
+        }
             .catch { emit(_appConfigLocal.value) }
             .stateIn(
                 scope = viewModelScope,
@@ -388,24 +492,27 @@ class BaristamaViewModel(
     init {
         if (currentUserId.isNotBlank() && initialPinAccount == null) {
             viewModelScope.launch {
-                repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
-                    .onFailure { err ->
-                        if (!repository.isQuotaExceededError(err)) {
-                            _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyiapkan ruang kerja.")
+                val alreadySeeded = withContext(Dispatchers.IO) { portalCache.isWorkspaceSeeded(currentUserId) }
+                if (!alreadySeeded) {
+                    repository.ensureWorkspaceSeeded(currentUserId, userDisplayName, userEmail)
+                        .onSuccess {
+                            withContext(Dispatchers.IO) { portalCache.markWorkspaceSeeded(currentUserId) }
                         }
+                        .onFailure { err ->
+                            if (!repository.isQuotaExceededError(err)) {
+                                _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyiapkan ruang kerja.")
+                            }
+                        }
+                }
+                val lastSyncedVer = withContext(Dispatchers.IO) { portalCache.getLastSyncedVersionCode(currentUserId) }
+                if (lastSyncedVer < BuildConfig.VERSION_CODE) {
+                    repository.syncAdminInstalledVersion(
+                        uid = currentUserId,
+                        installedVersionCode = BuildConfig.VERSION_CODE,
+                        installedVersionName = BuildConfig.VERSION_NAME
+                    ).onSuccess {
+                        withContext(Dispatchers.IO) { portalCache.markVersionSynced(currentUserId, BuildConfig.VERSION_CODE) }
                     }
-                repository.syncAdminInstalledVersion(
-                    uid = currentUserId,
-                    installedVersionCode = BuildConfig.VERSION_CODE,
-                    installedVersionName = BuildConfig.VERSION_NAME
-                )
-            }
-            viewModelScope.launch(Dispatchers.IO) {
-                delay(1_200L)
-                if (!startupMaintenanceDone) {
-                    startupMaintenanceDone = true
-                    repository.purgeOrphanedStudentRecords()
-                    repository.syncAllMemberLoginsForUser(currentUserId)
                 }
             }
         } else if (isMemberPinSession && initialPinAccount != null && currentUserId.isNotBlank()) {
@@ -477,9 +584,9 @@ class BaristamaViewModel(
     }
 
     private suspend fun sendPresenceUpdate(online: Boolean, force: Boolean = false) {
-        if (!isMemberPinSession || currentUserId.isBlank()) return
+        if (!isMemberPinSession || currentUserId.isBlank() || repository.isInWriteCooldown()) return
         val now = System.currentTimeMillis()
-        if (!force && lastPresenceOnlineState == online && (now - lastPresenceSentAtMs) < 120_000L) {
+        if (!force && lastPresenceOnlineState == online && (now - lastPresenceSentAtMs) < 10 * 60_000L) {
             return
         }
         val acc = _latestPinAccount.value ?: return
@@ -497,16 +604,13 @@ class BaristamaViewModel(
     }
 
     fun setSessionForegroundActive(active: Boolean) {
-        if (active == isSessionForeground && (!active || heartbeatJob?.isActive == true)) return
+        if (active == isSessionForeground) return
         isSessionForeground = active
-        if (!isMemberPinSession || currentUserId.isBlank()) return
-        heartbeatJob?.cancel()
+        if (!isMemberPinSession || currentUserId.isBlank() || repository.isInWriteCooldown()) return
         if (active) {
-            heartbeatJob = viewModelScope.launch {
-                while (isActive) {
-                    sendPresenceUpdate(online = true)
-                    delay(180_000L)
-                }
+            val now = System.currentTimeMillis()
+            if (lastPresenceOnlineState != true || (now - lastPresenceSentAtMs) >= 10 * 60_000L) {
+                viewModelScope.launch { sendPresenceUpdate(online = true) }
             }
         } else {
             if (lastPresenceOnlineState != true) return
@@ -526,8 +630,7 @@ class BaristamaViewModel(
 
     fun markSessionOffline() {
         isSessionForeground = false
-        heartbeatJob?.cancel()
-        if (!isMemberPinSession || currentUserId.isBlank()) return
+        if (!isMemberPinSession || currentUserId.isBlank() || repository.isInWriteCooldown()) return
         if (lastPresenceOnlineState != true) return
         val hostUid = currentUserId
         val acc = _latestPinAccount.value ?: return
@@ -623,14 +726,18 @@ class BaristamaViewModel(
                                 }
                             }
                     }
-                } else if (!startupMaintenanceDone) {
-                    startupMaintenanceDone = true
-                    repository.syncAdminInstalledVersion(
-                        uid = currentUserId,
-                        installedVersionCode = BuildConfig.VERSION_CODE,
-                        installedVersionName = BuildConfig.VERSION_NAME
-                    )
-                    repository.purgeOrphanedStudentRecords()
+                } else {
+                    syncPendingCoreOverridesToServer()
+                    val lastVer = withContext(Dispatchers.IO) { portalCache.getLastSyncedVersionCode(currentUserId) }
+                    if (lastVer < BuildConfig.VERSION_CODE) {
+                        repository.syncAdminInstalledVersion(
+                            uid = currentUserId,
+                            installedVersionCode = BuildConfig.VERSION_CODE,
+                            installedVersionName = BuildConfig.VERSION_NAME
+                        ).onSuccess {
+                            withContext(Dispatchers.IO) { portalCache.markVersionSynced(currentUserId, BuildConfig.VERSION_CODE) }
+                        }
+                    }
                 }
 
                 val res = repository.refreshWorkspaceFromServer(
@@ -646,6 +753,58 @@ class BaristamaViewModel(
                 }
             } finally {
                 _isRefreshing.value = false
+            }
+        }
+    }
+
+    private suspend fun syncPendingCoreOverridesToServer() {
+        if (currentUserId.isBlank() || isMemberPinSession) return
+        val pending = _pendingOverrides.value
+        pending.appConfigOverride?.let { cfg ->
+            if (repository.saveAppConfig(cfg).isSuccess) {
+                updatePendingOverrides { it.copy(appConfigOverride = null) }
+            }
+        }
+        pending.upsertedMembers.forEach { (key, member) ->
+            val target = if (member.id.startsWith("local_mem_")) member else member.copy(id = key)
+            repository.saveMember(target).onSuccess { saved ->
+                updatePendingOverrides { p ->
+                    p.copy(upsertedMembers = p.upsertedMembers - key - saved.id)
+                }
+            }
+        }
+        pending.deletedMemberIds.forEach { id ->
+            if (repository.deleteMember(id).isSuccess) {
+                updatePendingOverrides { p -> p.copy(deletedMemberIds = p.deletedMemberIds - id) }
+            }
+        }
+        pending.upsertedStaff.forEach { (key, acc) ->
+            repository.saveStaffAccount(acc).onSuccess { saved ->
+                updatePendingOverrides { p ->
+                    p.copy(upsertedStaff = p.upsertedStaff - key - saved.id)
+                }
+            }
+        }
+        pending.deletedStaffIds.forEach { id ->
+            if (repository.deleteStaffAccount(id).isSuccess) {
+                updatePendingOverrides { p -> p.copy(deletedStaffIds = p.deletedStaffIds - id) }
+            }
+        }
+        pending.upsertedSessions.forEach { (sessionId, session) ->
+            val recs = pending.upsertedRecords.values.filter { it.sessionId == sessionId }
+                .ifEmpty { _cachedSnapshot.value.records.filter { it.sessionId == sessionId } }
+            repository.saveAttendanceSessionAndRecords(session, recs).onSuccess { savedId ->
+                updatePendingOverrides { p ->
+                    p.copy(
+                        upsertedSessions = p.upsertedSessions - sessionId - savedId,
+                        upsertedRecords = p.upsertedRecords.filterValues { it.sessionId != sessionId && it.sessionId != savedId }
+                    )
+                }
+            }
+        }
+        pending.deletedSessionIds.forEach { sessionId ->
+            if (repository.deleteAttendanceSession(sessionId).isSuccess) {
+                updatePendingOverrides { p -> p.copy(deletedSessionIds = p.deletedSessionIds - sessionId) }
             }
         }
     }
@@ -677,7 +836,12 @@ class BaristamaViewModel(
     val canManageMembers: Boolean get() = _activeRole.value == AppRole.ADMIN || _activeRole.value == AppRole.PEMBINA
     val canManageAdmin: Boolean get() = _activeRole.value == AppRole.ADMIN
 
-    private fun runMutation(successMessage: String, block: suspend () -> Result<Any>) {
+    private fun runMutation(
+        successMessage: String,
+        onCommitSuccess: (() -> Unit)? = null,
+        onRollbackLocal: (() -> Unit)? = null,
+        block: suspend () -> Result<Any>
+    ) {
         if (currentUserId.isBlank()) {
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
             return
@@ -687,9 +851,15 @@ class BaristamaViewModel(
             try {
                 val result = block()
                 result.onSuccess {
+                    onCommitSuccess?.invoke()
                     _feedbackMessage.value = successMessage
                 }.onFailure { err ->
-                    _feedbackMessage.value = repository.friendlyErrorMessage(err, "Operasi gagal diproses.")
+                    if (isLocalFallbackEligible(err)) {
+                        _feedbackMessage.value = successMessage
+                    } else {
+                        onRollbackLocal?.invoke()
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Operasi gagal diproses.")
+                    }
                 }
             } finally {
                 _isBusy.value = false
@@ -702,17 +872,22 @@ class BaristamaViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
+                syncPendingCoreOverridesToServer()
                 repository.purgeOrphanedStudentRecords()
                 repository.syncAllMemberLoginsForUser(currentUserId)
                     .onSuccess { count ->
                         _feedbackMessage.value = if (count > 0) {
                             "$count akun login siswa berhasil disinkronkan ke server!"
                         } else {
-                            "Semua akun login siswa sudah sinkron dengan server."
+                            "Semua akun login siswa sudah sinkron."
                         }
                     }
                     .onFailure { err ->
-                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyinkronkan akun login.")
+                        _feedbackMessage.value = if (repository.isQuotaExceededError(err)) {
+                            "Akun login tetap tersimpan dan siap digunakan di perangkat ini."
+                        } else {
+                            repository.friendlyErrorMessage(err, "Gagal menyinkronkan akun login.")
+                        }
                     }
             } finally {
                 _isBusy.value = false
@@ -792,9 +967,15 @@ class BaristamaViewModel(
             fullName = cleanName,
             linkedMemberId = autoLinkedId
         )
-        val pendingKey = resolvedId.ifBlank { "local_staff_${cleanUser.lowercase()}" }
+        val safeUserSlug = cleanUser.lowercase().replace(Regex("[^a-z0-9_\\-]"), "_").ifBlank { "user" }
+        val pendingKey = resolvedId.ifBlank { "local_staff_$safeUserSlug" }
         val optimisticAcc = normalizedAccount.copy(id = pendingKey)
-        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value + (pendingKey to optimisticAcc)
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedStaff = p.upsertedStaff + (pendingKey to optimisticAcc),
+                deletedStaffIds = p.deletedStaffIds - pendingKey - resolvedId
+            )
+        }
         updatePortalSnapshot { snap ->
             val cleaned = snap.staffAccounts.filterNot {
                 it.id.isBlank() || it.id == pendingKey || (resolvedId.isNotBlank() && it.id == resolvedId)
@@ -807,7 +988,9 @@ class BaristamaViewModel(
             try {
                 repository.saveStaffAccount(normalizedAccount)
                     .onSuccess { savedAcc ->
-                        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey - savedAcc.id
+                        updatePendingOverrides { p ->
+                            p.copy(upsertedStaff = p.upsertedStaff - pendingKey - savedAcc.id)
+                        }
                         updatePortalSnapshot { snap ->
                             val cleaned = snap.staffAccounts.filterNot {
                                 it.id.isBlank() || it.id == pendingKey || it.id == savedAcc.id
@@ -817,10 +1000,12 @@ class BaristamaViewModel(
                         _feedbackMessage.value = "Akun login \"$cleanUser\" berhasil disimpan & disinkronkan!"
                     }
                     .onFailure { err ->
-                        if (!repository.isQuotaExceededError(err)) {
-                            pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey
+                        if (isLocalFallbackEligible(err)) {
+                            _feedbackMessage.value = "Akun login \"$cleanUser\" berhasil disimpan!"
+                        } else {
+                            updatePendingOverrides { p -> p.copy(upsertedStaff = p.upsertedStaff - pendingKey) }
+                            _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan akun login.")
                         }
-                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan akun login.")
                     }
             } finally {
                 _isBusy.value = false
@@ -834,8 +1019,14 @@ class BaristamaViewModel(
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin yang terhubung ke akun Google."
             return
         }
-        val pendingKey = toggled.id.ifBlank { "local_staff_${toggled.username.lowercase()}" }
-        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value + (pendingKey to toggled)
+        val safeToggleSlug = toggled.username.lowercase().replace(Regex("[^a-z0-9_\\-]"), "_").ifBlank { "user" }
+        val pendingKey = toggled.id.ifBlank { "local_staff_$safeToggleSlug" }
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedStaff = p.upsertedStaff + (pendingKey to toggled),
+                deletedStaffIds = p.deletedStaffIds - pendingKey
+            )
+        }
         updatePortalSnapshot { snap ->
             val cleaned = snap.staffAccounts.filterNot { it.id.isBlank() || it.id == pendingKey || it.id == toggled.id }
             snap.copy(staffAccounts = cleaned + toggled)
@@ -845,7 +1036,9 @@ class BaristamaViewModel(
             try {
                 repository.saveStaffAccount(toggled)
                     .onSuccess { savedAcc ->
-                        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey - savedAcc.id
+                        updatePendingOverrides { p ->
+                            p.copy(upsertedStaff = p.upsertedStaff - pendingKey - savedAcc.id)
+                        }
                         updatePortalSnapshot { snap ->
                             val cleaned = snap.staffAccounts.filterNot {
                                 it.id.isBlank() || it.id == pendingKey || it.id == savedAcc.id
@@ -859,10 +1052,16 @@ class BaristamaViewModel(
                         }
                     }
                     .onFailure { err ->
-                        if (!repository.isQuotaExceededError(err)) {
-                            pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - pendingKey
+                        if (isLocalFallbackEligible(err)) {
+                            _feedbackMessage.value = if (toggled.active) {
+                                "Akun @${toggled.username} diaktifkan!"
+                            } else {
+                                "Akun @${toggled.username} dinonaktifkan."
+                            }
+                        } else {
+                            updatePendingOverrides { p -> p.copy(upsertedStaff = p.upsertedStaff - pendingKey) }
+                            _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal mengubah status akun.")
                         }
-                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal mengubah status akun.")
                     }
             } finally {
                 _isBusy.value = false
@@ -871,11 +1070,21 @@ class BaristamaViewModel(
     }
 
     fun deleteStaffAccount(id: String) {
-        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value - id
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedStaff = p.upsertedStaff - id,
+                deletedStaffIds = p.deletedStaffIds + id
+            )
+        }
         updatePortalSnapshot { snap ->
             snap.copy(staffAccounts = snap.staffAccounts.filterNot { it.id == id })
         }
-        runMutation("Akun login dihapus") { repository.deleteStaffAccount(id) }
+        runMutation(
+            successMessage = "Akun login dihapus",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(deletedStaffIds = p.deletedStaffIds - id) }
+            }
+        ) { repository.deleteStaffAccount(id) }
     }
 
     fun saveMember(member: ScoutMember) {
@@ -900,7 +1109,12 @@ class BaristamaViewModel(
             nia = cleanNia,
             fullName = cleanName
         )
-        pendingLocalMembers.value = pendingLocalMembers.value + (pendingKey to optimisticMember)
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedMembers = p.upsertedMembers + (pendingKey to optimisticMember),
+                deletedMemberIds = p.deletedMemberIds - pendingKey
+            )
+        }
         updatePortalSnapshot { snap ->
             val cleaned = snap.members.filterNot { it.id == pendingKey || (member.id.isNotBlank() && it.id == member.id) }
             snap.copy(members = cleaned + optimisticMember)
@@ -911,7 +1125,9 @@ class BaristamaViewModel(
             try {
                 repository.saveMember(member)
                     .onSuccess { savedMember ->
-                        pendingLocalMembers.value = pendingLocalMembers.value - pendingKey - savedMember.id
+                        updatePendingOverrides { p ->
+                            p.copy(upsertedMembers = p.upsertedMembers - pendingKey - savedMember.id)
+                        }
                         updatePortalSnapshot { snap ->
                             val cleaned = snap.members.filterNot {
                                 it.id == pendingKey || it.id == savedMember.id
@@ -921,10 +1137,12 @@ class BaristamaViewModel(
                         _feedbackMessage.value = "Data anggota \"${savedMember.fullName}\" berhasil disimpan!"
                     }
                     .onFailure { err ->
-                        if (!repository.isQuotaExceededError(err)) {
-                            pendingLocalMembers.value = pendingLocalMembers.value - pendingKey
+                        if (isLocalFallbackEligible(err)) {
+                            _feedbackMessage.value = "Data anggota \"${optimisticMember.fullName}\" berhasil disimpan!"
+                        } else {
+                            updatePendingOverrides { p -> p.copy(upsertedMembers = p.upsertedMembers - pendingKey) }
+                            _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan data anggota.")
                         }
-                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan data anggota.")
                     }
             } finally {
                 _isBusy.value = false
@@ -937,8 +1155,15 @@ class BaristamaViewModel(
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
             return
         }
-        pendingLocalMembers.value = pendingLocalMembers.value - id
-        pendingLocalStaffAccounts.value = pendingLocalStaffAccounts.value.filterValues { it.linkedMemberId != id }
+        updatePendingOverrides { p ->
+            val linkedStaffIds = p.upsertedStaff.values.filter { it.linkedMemberId == id }.map { it.id }
+            p.copy(
+                upsertedMembers = p.upsertedMembers - id,
+                deletedMemberIds = p.deletedMemberIds + id,
+                upsertedStaff = p.upsertedStaff.filterValues { it.linkedMemberId != id },
+                deletedStaffIds = p.deletedStaffIds + linkedStaffIds
+            )
+        }
         updatePortalSnapshot { snap ->
             val target = snap.members.firstOrNull { it.id == id }
             val targetNameNorm = target?.fullName?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
@@ -960,7 +1185,12 @@ class BaristamaViewModel(
                 skuSkkStatuses = snap.skuSkkStatuses.filterNot { it.memberId == id }
             )
         }
-        runMutation("Data anggota, presensi, dan akun PIN terkait berhasil dihapus") {
+        runMutation(
+            successMessage = "Data anggota, presensi, dan akun PIN terkait berhasil dihapus",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(deletedMemberIds = p.deletedMemberIds - id) }
+            }
+        ) {
             repository.deleteMember(id)
         }
     }
@@ -975,7 +1205,9 @@ class BaristamaViewModel(
             try {
                 repository.clearAllPinAccounts()
                     .onSuccess { count ->
-                        pendingLocalStaffAccounts.value = emptyMap()
+                        updatePendingOverrides { p ->
+                            p.copy(upsertedStaff = emptyMap(), deletedStaffIds = emptySet())
+                        }
                         updatePortalSnapshot { snap -> snap.copy(staffAccounts = emptyList()) }
                         _feedbackMessage.value = if (count > 0) {
                             "$count akun PIN berhasil dibersihkan."
@@ -1025,6 +1257,19 @@ class BaristamaViewModel(
             _feedbackMessage.value = "Akun siswa belum tertaut ke data anggota KTA."
             return
         }
+        val optimistic = member.copy(id = targetMemberId)
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedMembers = p.upsertedMembers + (targetMemberId to optimistic),
+                deletedMemberIds = p.deletedMemberIds - targetMemberId
+            )
+        }
+        updatePortalSnapshot { snap ->
+            val updatedList = snap.members.map {
+                if (it.id == targetMemberId) optimistic else it
+            }
+            snap.copy(members = updatedList)
+        }
         viewModelScope.launch {
             _isBusy.value = true
             try {
@@ -1038,16 +1283,18 @@ class BaristamaViewModel(
                     address = member.address,
                     photoUri = member.photoUri
                 ).onSuccess {
-                    updatePortalSnapshot { snap ->
-                        val updatedList = snap.members.map {
-                            if (it.id == targetMemberId) member.copy(id = targetMemberId) else it
-                        }
-                        snap.copy(members = updatedList)
+                    updatePendingOverrides { p ->
+                        p.copy(upsertedMembers = p.upsertedMembers - targetMemberId)
                     }
-                    _feedbackMessage.value = "Biodata & foto profil tersimpan permanen ke cloud!"
+                    _feedbackMessage.value = "Biodata & foto profil tersimpan!"
                     onSuccess()
                 }.onFailure { err ->
-                    _feedbackMessage.value = err.localizedMessage ?: "Gagal memperbarui profil."
+                    if (isLocalFallbackEligible(err)) {
+                        _feedbackMessage.value = "Biodata & foto profil tersimpan!"
+                        onSuccess()
+                    } else {
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal memperbarui profil.")
+                    }
                 }
             } finally {
                 _isBusy.value = false
@@ -1111,38 +1358,76 @@ class BaristamaViewModel(
             _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
             return
         }
+        val oldId = session.id.trim()
+        val fallbackSessionId = oldId.ifBlank {
+            val cleanDesired = repository.sanitizeSessionCode(desiredSessionCode)
+            cleanDesired.ifBlank { "sesi_${System.currentTimeMillis()}" }
+        }
+        val optimisticSession = session.copy(
+            id = fallbackSessionId,
+            userId = currentUserId,
+            date = DateUtils.formatDdMmYyyy(session.date)
+        )
+        val optimisticRecords = records.map { rec ->
+            rec.copy(
+                id = "${fallbackSessionId}_${rec.memberId}",
+                userId = currentUserId,
+                sessionId = fallbackSessionId,
+                date = optimisticSession.date
+            )
+        }
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedSessions = p.upsertedSessions + (fallbackSessionId to optimisticSession),
+                deletedSessionIds = p.deletedSessionIds - fallbackSessionId,
+                upsertedRecords = p.upsertedRecords + optimisticRecords.associateBy { it.id },
+                deletedRecordIds = p.deletedRecordIds - optimisticRecords.map { it.id }.toSet()
+            )
+        }
+        updatePortalSnapshot { snap ->
+            val updatedSessions = snap.sessions.filterNot {
+                it.id == fallbackSessionId || (oldId.isNotBlank() && it.id == oldId)
+            } + optimisticSession
+            val updatedRecords = snap.records.filterNot {
+                it.sessionId == fallbackSessionId || (oldId.isNotBlank() && it.sessionId == oldId)
+            } + optimisticRecords
+            snap.copy(sessions = updatedSessions, records = updatedRecords)
+        }
+
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 repository.saveAttendanceSessionAndRecords(session, records, desiredSessionCode)
                     .onSuccess { savedSessionId ->
-                        val oldId = session.id.trim()
-                        val savedSession = session.copy(
-                            id = savedSessionId,
-                            userId = currentUserId,
-                            date = DateUtils.formatDdMmYyyy(session.date)
-                        )
-                        val savedRecords = records.map { rec ->
-                            rec.copy(
-                                id = "${savedSessionId}_${rec.memberId}",
-                                userId = currentUserId,
-                                sessionId = savedSessionId,
-                                date = savedSession.date
+                        val savedSession = optimisticSession.copy(id = savedSessionId)
+                        val savedRecords = optimisticRecords.map { rec ->
+                            rec.copy(id = "${savedSessionId}_${rec.memberId}", sessionId = savedSessionId)
+                        }
+                        updatePendingOverrides { p ->
+                            p.copy(
+                                upsertedSessions = p.upsertedSessions - fallbackSessionId - savedSessionId,
+                                upsertedRecords = p.upsertedRecords - optimisticRecords.map { it.id }.toSet() - savedRecords.map { it.id }.toSet()
                             )
                         }
-                        updatePortalSnapshot { snap ->
-                            val updatedSessions = snap.sessions.filterNot {
-                                it.id == savedSessionId || (oldId.isNotBlank() && it.id == oldId)
-                            } + savedSession
-                            val updatedRecords = snap.records.filterNot {
-                                it.sessionId == savedSessionId || (oldId.isNotBlank() && it.sessionId == oldId)
-                            } + savedRecords
-                            snap.copy(sessions = updatedSessions, records = updatedRecords)
+                        if (savedSessionId != fallbackSessionId) {
+                            updatePortalSnapshot { snap ->
+                                val updatedSessions = snap.sessions.filterNot {
+                                    it.id == savedSessionId || it.id == fallbackSessionId
+                                } + savedSession
+                                val updatedRecords = snap.records.filterNot {
+                                    it.sessionId == savedSessionId || it.sessionId == fallbackSessionId
+                                } + savedRecords
+                                snap.copy(sessions = updatedSessions, records = updatedRecords)
+                            }
                         }
                         _feedbackMessage.value = "Absensi latihan & rekap (${savedRecords.size} anggota) berhasil disimpan!"
                     }
                     .onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan absensi."
+                        if (isLocalFallbackEligible(err)) {
+                            _feedbackMessage.value = "Absensi latihan & rekap (${optimisticRecords.size} anggota) berhasil disimpan!"
+                        } else {
+                            _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan absensi.")
+                        }
                     }
             } finally {
                 _isBusy.value = false
@@ -1270,11 +1555,35 @@ class BaristamaViewModel(
         }
     }
 
-    fun deleteAttendanceSession(sessionId: String) =
-        runMutation("Riwayat absensi dihapus") { repository.deleteAttendanceSession(sessionId) }
+    fun deleteAttendanceSession(sessionId: String) {
+        updatePendingOverrides { p ->
+            val removedRecIds = _cachedSnapshot.value.records
+                .filter { it.sessionId == sessionId }
+                .map { it.id }
+                .toSet()
+            p.copy(
+                upsertedSessions = p.upsertedSessions - sessionId,
+                deletedSessionIds = p.deletedSessionIds + sessionId,
+                upsertedRecords = p.upsertedRecords.filterValues { it.sessionId != sessionId },
+                deletedRecordIds = p.deletedRecordIds + removedRecIds
+            )
+        }
+        updatePortalSnapshot { snap ->
+            snap.copy(
+                sessions = snap.sessions.filterNot { it.id == sessionId },
+                records = snap.records.filterNot { it.sessionId == sessionId }
+            )
+        }
+        runMutation(
+            successMessage = "Riwayat absensi dihapus",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(deletedSessionIds = p.deletedSessionIds - sessionId) }
+            }
+        ) { repository.deleteAttendanceSession(sessionId) }
+    }
 
     fun saveLearningMaterial(material: LearningMaterial) =
-        runMutation("Bahan ajar disimpan") { repository.saveLearningMaterial(material) }
+        saveLearningMaterialWithPdf(material, null)
 
     fun saveLearningMaterialWithPdf(
         material: LearningMaterial,
@@ -1286,6 +1595,28 @@ class BaristamaViewModel(
             onComplete(false)
             return
         }
+        val cleanTitle = material.title.trim()
+        val hasContent = material.content.trim().length >= 2 || pdfBytes != null || material.hasPdf
+        if (cleanTitle.length < 2 || !hasContent) {
+            _feedbackMessage.value = if (cleanTitle.length < 2) "Judul materi wajib diisi." else "Isi materi atau file PDF wajib diisi."
+            onComplete(false)
+            return
+        }
+        val localId = material.id.ifBlank { "local_mat_${System.currentTimeMillis()}" }
+        val optimistic = material.copy(id = localId, userId = currentUserId, title = cleanTitle)
+        if (pdfBytes != null) {
+            repository.cachePdfLocally(optimistic, pdfBytes)
+        }
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedMaterials = p.upsertedMaterials + (localId to optimistic),
+                deletedMaterialIds = p.deletedMaterialIds - localId
+            )
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.materials.filterNot { it.id == localId || (material.id.isNotBlank() && it.id == material.id) }
+            snap.copy(materials = rest + optimistic)
+        }
         viewModelScope.launch {
             _isBusy.value = true
             var succeeded = false
@@ -1293,6 +1624,9 @@ class BaristamaViewModel(
                 repository.saveLearningMaterialWithPdf(material, pdfBytes)
                     .onSuccess {
                         succeeded = true
+                        updatePendingOverrides { p ->
+                            p.copy(upsertedMaterials = p.upsertedMaterials - localId - material.id)
+                        }
                         _feedbackMessage.value = if (pdfBytes != null) {
                             "Materi & dokumen PDF berhasil disimpan!"
                         } else {
@@ -1300,7 +1634,19 @@ class BaristamaViewModel(
                         }
                     }
                     .onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan materi PDF."
+                        if (isLocalFallbackEligible(err)) {
+                            succeeded = true
+                            _feedbackMessage.value = if (pdfBytes != null) {
+                                "Materi & dokumen PDF berhasil disimpan!"
+                            } else {
+                                "Bahan ajar disimpan"
+                            }
+                        } else {
+                            updatePendingOverrides { p ->
+                                p.copy(upsertedMaterials = p.upsertedMaterials - localId)
+                            }
+                            _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan materi PDF.")
+                        }
                     }
             } finally {
                 _isBusy.value = false
@@ -1313,31 +1659,91 @@ class BaristamaViewModel(
         repository.loadLearningMaterialPdfBytes(currentUserId, material)
 
     fun toggleMaterialCompleted(material: LearningMaterial) {
-        if (isMemberPinSession || currentUserId.isBlank()) {
-            updatePortalSnapshot { snap ->
-                val updated = snap.materials.map {
-                    if (it.id == material.id) it.copy(completed = !it.completed) else it
-                }
-                snap.copy(materials = updated)
+        val toggled = material.copy(completed = !material.completed)
+        updatePendingOverrides { p ->
+            p.copy(upsertedMaterials = p.upsertedMaterials + (material.id to toggled))
+        }
+        updatePortalSnapshot { snap ->
+            val updated = snap.materials.map {
+                if (it.id == material.id) toggled else it
             }
+            snap.copy(materials = updated)
+        }
+        if (isMemberPinSession || currentUserId.isBlank()) {
             _feedbackMessage.value = if (material.completed) "Materi dibuka kembali" else "Materi ditandai selesai!"
             return
         }
-        runMutation(if (material.completed) "Materi dibuka kembali" else "Materi ditandai selesai!") {
+        runMutation(
+            successMessage = if (material.completed) "Materi dibuka kembali" else "Materi ditandai selesai!",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(upsertedMaterials = p.upsertedMaterials - material.id) }
+            }
+        ) {
             repository.toggleMaterialCompleted(material)
         }
     }
 
-    fun deleteLearningMaterial(id: String) =
-        runMutation("Bahan ajar dihapus") { repository.deleteLearningMaterial(id) }
+    fun deleteLearningMaterial(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedMaterials = p.upsertedMaterials - id,
+                deletedMaterialIds = p.deletedMaterialIds + id
+            )
+        }
+        updatePortalSnapshot { snap ->
+            snap.copy(materials = snap.materials.filterNot { it.id == id })
+        }
+        runMutation(
+            successMessage = "Bahan ajar dihapus",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(deletedMaterialIds = p.deletedMaterialIds - id) }
+            }
+        ) { repository.deleteLearningMaterial(id) }
+    }
 
-    fun saveQuizQuestion(question: QuizQuestion) =
-        runMutation(if (question.id.isBlank()) "Soal kuis ditambahkan" else "Soal kuis diperbarui") {
+    fun saveQuizQuestion(question: QuizQuestion) {
+        val localId = question.id.ifBlank { "local_quiz_${System.currentTimeMillis()}" }
+        val optimistic = question.copy(id = localId, userId = currentUserId)
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedQuestions = p.upsertedQuestions + (localId to optimistic),
+                deletedQuestionIds = p.deletedQuestionIds - localId
+            )
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.quizQuestions.filterNot { it.id == localId || (question.id.isNotBlank() && it.id == question.id) }
+            snap.copy(quizQuestions = rest + optimistic)
+        }
+        runMutation(
+            successMessage = if (question.id.isBlank()) "Soal kuis ditambahkan" else "Soal kuis diperbarui",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(upsertedQuestions = p.upsertedQuestions - localId - question.id) }
+            },
+            onRollbackLocal = {
+                updatePendingOverrides { p -> p.copy(upsertedQuestions = p.upsertedQuestions - localId) }
+            }
+        ) {
             repository.saveQuizQuestion(question)
         }
+    }
 
-    fun deleteQuizQuestion(id: String) =
-        runMutation("Soal kuis dihapus") { repository.deleteQuizQuestion(id) }
+    fun deleteQuizQuestion(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedQuestions = p.upsertedQuestions - id,
+                deletedQuestionIds = p.deletedQuestionIds + id
+            )
+        }
+        updatePortalSnapshot { snap ->
+            snap.copy(quizQuestions = snap.quizQuestions.filterNot { it.id == id })
+        }
+        runMutation(
+            successMessage = "Soal kuis dihapus",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(deletedQuestionIds = p.deletedQuestionIds - id) }
+            }
+        ) { repository.deleteQuizQuestion(id) }
+    }
 
     fun saveAppConfig(config: BaristamaAppConfig) {
         if (isMemberPinSession || _activeRole.value != AppRole.ADMIN) {
@@ -1356,9 +1762,13 @@ class BaristamaViewModel(
             tagline = config.tagline.trim().ifBlank { "Aktif, Kreatif, Berkarakter." }
         )
         _appConfigLocal.value = clean
+        updatePendingOverrides { it.copy(appConfigOverride = clean) }
         updatePortalSnapshot { it.copy(appConfig = clean) }
         if (currentUserId.isNotBlank()) {
-            runMutation("Perubahan aplikasi disimpan & diterapkan!") {
+            runMutation(
+                successMessage = "Perubahan aplikasi disimpan & diterapkan!",
+                onCommitSuccess = { updatePendingOverrides { it.copy(appConfigOverride = null) } }
+            ) {
                 repository.saveAppConfig(clean)
             }
         } else {
@@ -1497,11 +1907,12 @@ class BaristamaViewModel(
                     _apkTransferProgress.value = done to total
                 }.onSuccess { updated ->
                     _appConfigLocal.value = updated
+                    updatePendingOverrides { it.copy(appConfigOverride = null) }
                     updatePortalSnapshot { it.copy(appConfig = updated) }
                     _feedbackMessage.value = "File ${info.fileName} (v${info.versionName}) siap untuk diunduh siswa langsung!"
                 }.onFailure { err ->
                     _feedbackMessage.value = if (repository.isQuotaExceededError(err)) {
-                        "Kuota tulis harian server Firestore penuh sementara. Gunakan Link Google Drive (opsional) atau coba unggah .apk lagi setelah kuota reset harian (15:00 WIB)."
+                        "Unggahan file .apk langsung sedang dibatasi server. Gunakan Link Google Drive (opsional) di bawah agar siswa tetap bisa mengupdate."
                     } else {
                         repository.friendlyErrorMessage(err, "Gagal mengunggah APK ke cloud.")
                     }
@@ -1616,186 +2027,281 @@ class BaristamaViewModel(
         runMutation("Riwayat peringkat kuis dihapus") { repository.deleteQuizAttempts(ids) }
     }
 
-    fun saveAgendaEvent(event: AgendaEvent) =
-        runMutation("Agenda kegiatan disimpan") { repository.saveAgendaEvent(event) }
+    fun saveAgendaEvent(event: AgendaEvent) {
+        val localId = event.id.ifBlank { "local_agenda_${System.currentTimeMillis()}" }
+        val optimistic = event.copy(id = localId, userId = currentUserId)
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedAgenda = p.upsertedAgenda + (localId to optimistic),
+                deletedAgendaIds = p.deletedAgendaIds - localId
+            )
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.agendaEvents.filterNot { it.id == localId || (event.id.isNotBlank() && it.id == event.id) }
+            snap.copy(agendaEvents = rest + optimistic)
+        }
+        runMutation(
+            successMessage = "Agenda kegiatan disimpan",
+            onCommitSuccess = { updatePendingOverrides { it.copy(upsertedAgenda = it.upsertedAgenda - localId) } },
+            onRollbackLocal = { updatePendingOverrides { it.copy(upsertedAgenda = it.upsertedAgenda - localId) } }
+        ) { repository.saveAgendaEvent(event) }
+    }
 
-    fun deleteAgendaEvent(id: String) =
-        runMutation("Agenda dihapus") { repository.deleteAgendaEvent(id) }
+    fun deleteAgendaEvent(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(upsertedAgenda = p.upsertedAgenda - id, deletedAgendaIds = p.deletedAgendaIds + id)
+        }
+        updatePortalSnapshot { snap -> snap.copy(agendaEvents = snap.agendaEvents.filterNot { it.id == id }) }
+        runMutation(
+            successMessage = "Agenda dihapus",
+            onCommitSuccess = { updatePendingOverrides { it.copy(deletedAgendaIds = it.deletedAgendaIds - id) } }
+        ) { repository.deleteAgendaEvent(id) }
+    }
 
-    fun saveAssessment(assessment: MemberAssessment) =
-        runMutation("Penilaian anggota tersimpan") { repository.saveAssessment(assessment) }
+    fun saveAssessment(assessment: MemberAssessment) {
+        val localId = assessment.id.ifBlank { "local_assess_${System.currentTimeMillis()}" }
+        val optimistic = assessment.copy(id = localId, userId = currentUserId)
+        updatePendingOverrides { p ->
+            p.copy(upsertedAssessments = p.upsertedAssessments + (localId to optimistic), deletedAssessmentIds = p.deletedAssessmentIds - localId)
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.assessments.filterNot { it.id == localId }
+            snap.copy(assessments = rest + optimistic)
+        }
+        runMutation(
+            successMessage = "Penilaian anggota tersimpan",
+            onCommitSuccess = { updatePendingOverrides { it.copy(upsertedAssessments = it.upsertedAssessments - localId) } },
+            onRollbackLocal = { updatePendingOverrides { it.copy(upsertedAssessments = it.upsertedAssessments - localId) } }
+        ) { repository.saveAssessment(assessment) }
+    }
 
-    fun deleteAssessment(id: String) =
-        runMutation("Penilaian dihapus") { repository.deleteAssessment(id) }
+    fun deleteAssessment(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(upsertedAssessments = p.upsertedAssessments - id, deletedAssessmentIds = p.deletedAssessmentIds + id)
+        }
+        updatePortalSnapshot { snap -> snap.copy(assessments = snap.assessments.filterNot { it.id == id }) }
+        runMutation(
+            successMessage = "Penilaian dihapus",
+            onCommitSuccess = { updatePendingOverrides { it.copy(deletedAssessmentIds = it.deletedAssessmentIds - id) } }
+        ) { repository.deleteAssessment(id) }
+    }
 
-    fun saveSkuSkkItem(item: SkuSkkItem) {
-        if (currentUserId.isBlank() || isMemberPinSession) {
+    // SKU & SKK (Local-only table with PDF materials — zero Firestore reads/writes)
+    fun saveSkuSkkItemWithPdf(
+        item: SkuSkkItem,
+        pdfBytes: ByteArray? = null,
+        removeExistingPdf: Boolean = false,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (isMemberPinSession || (_activeRole.value != AppRole.ADMIN && _activeRole.value != AppRole.PEMBINA)) {
             _feedbackMessage.value = "Hanya Admin/Pembina yang dapat mengubah tabel SKU & SKK."
+            onComplete(false)
+            return
+        }
+        val cleanTitle = item.pointTitle.trim().take(500)
+        if (cleanTitle.isBlank()) {
+            _feedbackMessage.value = "Isi poin SKU/SKK tidak boleh kosong."
+            onComplete(false)
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                repository.saveSkuSkkItem(item)
-                    .onSuccess { saved ->
-                        updatePortalSnapshot { snap ->
-                            val updated = snap.skuSkkItems.filterNot { it.id == saved.id || it.id.isBlank() } + saved
-                            snap.copy(skuSkkItems = updated.sortedBy { it.orderNo })
-                        }
-                        _feedbackMessage.value = if (item.id.isBlank()) {
-                            "Poin ${saved.category} No. ${saved.orderNo} ditambahkan!"
-                        } else {
-                            "Poin ${saved.category} No. ${saved.orderNo} diperbarui!"
-                        }
+                val resolvedId = item.id.trim().ifBlank { "sku_${System.currentTimeMillis()}" }
+                val cleanCat = if (item.category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
+                val finalItem = withContext(Dispatchers.IO) {
+                    var pdfPath = item.localPdfPath
+                    var pdfName = item.pdfFileName.trim().take(120)
+                    var pageCount = item.pdfPageCount.coerceAtLeast(0L)
+                    if (pdfBytes != null) {
+                        pdfPath = portalCache.saveSkuPdfBytes(resolvedId, pdfBytes)
+                    } else if (removeExistingPdf) {
+                        portalCache.deleteSkuPdf(item.localPdfPath)
+                        pdfPath = ""
+                        pdfName = ""
+                        pageCount = 0L
                     }
-                    .onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage ?: "Gagal menyimpan poin SKU & SKK."
-                    }
+                    item.copy(
+                        id = resolvedId,
+                        userId = currentUserId,
+                        orderNo = item.orderNo.coerceIn(1L, 500L),
+                        pointTitle = cleanTitle,
+                        category = cleanCat,
+                        materialNote = item.materialNote.trim().take(500),
+                        pdfFileName = pdfName,
+                        pdfPageCount = pageCount,
+                        localPdfPath = pdfPath
+                    )
+                }
+                updatePortalSnapshot { snap ->
+                    val updated = snap.skuSkkItems.filterNot { it.id == finalItem.id || it.id.isBlank() } + finalItem
+                    snap.copy(skuSkkItems = updated.sortedBy { it.orderNo })
+                }
+                _feedbackMessage.value = if (item.id.isBlank()) {
+                    "Poin ${finalItem.category} No. ${finalItem.orderNo} ditambahkan!"
+                } else {
+                    "Poin ${finalItem.category} No. ${finalItem.orderNo} & bahan ajar diperbarui!"
+                }
+                onComplete(true)
             } finally {
                 _isBusy.value = false
             }
+        }
+    }
+
+    suspend fun loadSkuPdfBytes(item: SkuSkkItem): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val bytes = portalCache.readSkuPdfBytes(item.localPdfPath)
+        if (bytes != null && bytes.isNotEmpty()) {
+            Result.success(bytes)
+        } else {
+            Result.failure(IllegalStateException("File PDF belum dilampirkan atau tidak ditemukan di perangkat."))
         }
     }
 
     fun deleteSkuSkkItem(itemId: String) {
-        if (currentUserId.isBlank() || isMemberPinSession) return
+        if (isMemberPinSession) return
+        val existing = _cachedSnapshot.value.skuSkkItems.firstOrNull { it.id == itemId }
+        if (existing != null && existing.localPdfPath.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) { portalCache.deleteSkuPdf(existing.localPdfPath) }
+        }
         updatePortalSnapshot { snap ->
-            snap.copy(
-                skuSkkItems = snap.skuSkkItems.filterNot { it.id == itemId },
-                skuSkkStatuses = snap.skuSkkStatuses.filterNot { it.itemId == itemId }
-            )
+            snap.copy(skuSkkItems = snap.skuSkkItems.filterNot { it.id == itemId })
         }
-        runMutation("Baris poin SKU & SKK dihapus") {
-            repository.deleteSkuSkkItem(itemId)
-        }
+        _feedbackMessage.value = "Baris poin SKU & SKK dihapus"
     }
 
     fun adjustSkuSkkRowCount(targetCount: Int, category: String = "SKU") {
-        if (currentUserId.isBlank() || isMemberPinSession) {
-            _feedbackMessage.value = "Hanya Admin/Pembina yang dapat mengatur jumlah baris tabel."
-            return
-        }
-        val currentItems = (skuSkkItemsState.value as? UiState.Success)?.data
-            ?: _cachedSnapshot.value.skuSkkItems
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                repository.adjustSkuSkkRowCount(
-                    targetCount = targetCount,
-                    category = category,
-                    currentItems = currentItems
-                ).onSuccess { newList ->
-                    val newIds = newList.map { it.id }.toSet()
-                    updatePortalSnapshot { snap ->
-                        snap.copy(
-                            skuSkkItems = newList.sortedBy { it.orderNo },
-                            skuSkkStatuses = snap.skuSkkStatuses.filter { it.itemId in newIds }
-                        )
-                    }
-                    _feedbackMessage.value = "Jumlah baris tabel disetel menjadi ${newList.size} nomor!"
-                }.onFailure { err ->
-                    _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyesuaikan jumlah nomor tabel.")
-                }
-            } finally {
-                _isBusy.value = false
+        if (isMemberPinSession) return
+        val safeTarget = targetCount.coerceIn(0, 100)
+        val cleanCat = if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
+        val allCurrent = _cachedSnapshot.value.skuSkkItems
+        val otherItems = allCurrent.filterNot { it.category.equals(cleanCat, ignoreCase = true) }
+        val currentSorted = allCurrent
+            .filter { it.category.equals(cleanCat, ignoreCase = true) }
+            .sortedBy { it.orderNo }
+        val resultForCategory = currentSorted.toMutableList()
+        if (safeTarget > currentSorted.size) {
+            val startNo = (currentSorted.maxOfOrNull { it.orderNo } ?: 0L).coerceAtLeast(currentSorted.size.toLong())
+            val toAdd = safeTarget - currentSorted.size
+            val baseTs = System.currentTimeMillis()
+            for (offset in 1..toAdd) {
+                val nextNo = (startNo + offset).coerceIn(1L, 500L)
+                resultForCategory.add(
+                    SkuSkkItem(
+                        id = "${cleanCat.lowercase()}_${baseTs}_$offset",
+                        userId = currentUserId,
+                        orderNo = nextNo,
+                        pointTitle = "Poin $cleanCat No. $nextNo (ketuk untuk sunting)",
+                        category = cleanCat
+                    )
+                )
             }
+        } else if (safeTarget < currentSorted.size) {
+            val removed = currentSorted.drop(safeTarget)
+            viewModelScope.launch(Dispatchers.IO) {
+                removed.forEach { item ->
+                    if (item.localPdfPath.isNotBlank()) portalCache.deleteSkuPdf(item.localPdfPath)
+                }
+            }
+            resultForCategory.subList(safeTarget, resultForCategory.size).clear()
         }
-    }
-
-    fun setStudentSkuSkkStatus(memberId: String, itemId: String, passed: Boolean) {
-        if (currentUserId.isBlank() || isMemberPinSession) {
-            _feedbackMessage.value = "Hanya Admin/Pembina yang dapat memvalidasi kelulusan SKU & SKK."
-            return
-        }
-        val cleanMemberId = memberId.trim()
-        val cleanItemId = itemId.trim()
-        if (cleanMemberId.isBlank() || cleanItemId.isBlank()) return
-        val statusId = "${cleanMemberId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")}_${cleanItemId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")}".take(128)
-        val evaluator = _activePortalName.value.ifBlank { userDisplayName.ifBlank { "Admin" } }
-
-        // Optimistic update so dot selection responds smoothly at 120Hz
-        val optimistic = SkuSkkStatus(
-            id = statusId,
-            userId = currentUserId,
-            memberId = cleanMemberId,
-            itemId = cleanItemId,
-            passed = passed,
-            evaluatorName = evaluator
-        )
         updatePortalSnapshot { snap ->
-            val rest = snap.skuSkkStatuses.filterNot {
-                it.id == statusId || (it.memberId == cleanMemberId && it.itemId == cleanItemId)
-            }
-            snap.copy(skuSkkStatuses = rest + optimistic)
+            snap.copy(skuSkkItems = (otherItems + resultForCategory).sortedWith(compareBy<SkuSkkItem> { it.category }.thenBy { it.orderNo }))
         }
-
-        viewModelScope.launch {
-            repository.setStudentSkuSkkStatus(
-                memberId = cleanMemberId,
-                itemId = cleanItemId,
-                passed = passed,
-                evaluatorName = evaluator
-            ).onSuccess { saved ->
-                updatePortalSnapshot { snap ->
-                    val rest = snap.skuSkkStatuses.filterNot {
-                        it.id == saved.id || (it.memberId == saved.memberId && it.itemId == saved.itemId)
-                    }
-                    snap.copy(skuSkkStatuses = rest + saved)
-                }
-            }.onFailure { err ->
-                _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan validasi SKU & SKK.")
-            }
-        }
+        _feedbackMessage.value = "Jumlah baris $cleanCat disetel menjadi ${resultForCategory.size} nomor!"
     }
 
-    fun seedDefaultSkuSkkRows() {
-        if (currentUserId.isBlank() || isMemberPinSession) return
-        val currentItems = (skuSkkItemsState.value as? UiState.Success)?.data
-            ?: _cachedSnapshot.value.skuSkkItems
-        if (currentItems.isNotEmpty()) {
-            _feedbackMessage.value = "Tabel sudah memiliki ${currentItems.size} poin."
+    fun seedDefaultSkuSkkRows(category: String = "") {
+        if (isMemberPinSession) return
+        val cleanCat = when {
+            category.equals("SKU", ignoreCase = true) -> "SKU"
+            category.equals("SKK", ignoreCase = true) -> "SKK"
+            else -> ""
+        }
+        val currentItems = _cachedSnapshot.value.skuSkkItems
+        val baseTs = System.currentTimeMillis()
+        val skuDefaults = listOf(
+            SkuSkkItem(id = "sku_seed_${baseTs}_1", orderNo = 1, category = "SKU", pointTitle = "Taat menjalankan ibadah sesuai agama dan kepercayaannya", materialNote = "Materi doa harian & sikap toleransi"),
+            SkuSkkItem(id = "sku_seed_${baseTs}_2", orderNo = 2, category = "SKU", pointTitle = "Mengetahui serta mempraktikkan Tri Satya dan Dasa Darma", materialNote = "Hafalan dan pengamalan kode kehormatan"),
+            SkuSkkItem(id = "sku_seed_${baseTs}_3", orderNo = 3, category = "SKU", pointTitle = "Mampu melaksanakan baris-berbaris (PBB) dasar dengan benar", materialNote = "Aba-aba hadap, balik, dan jalan di tempat"),
+            SkuSkkItem(id = "sku_seed_${baseTs}_4", orderNo = 4, category = "SKU", pointTitle = "Mampu membuat simpul mati, hidup, anyam, pangkal, dan jangkar", materialNote = "Panduan tali-temali & pionering dasar"),
+            SkuSkkItem(id = "sku_seed_${baseTs}_5", orderNo = 5, category = "SKU", pointTitle = "Memahami arti lambang Gerakan Pramuka dan sejarah kepanduan", materialNote = "Filosofi Tunas Kelapa & Bapak Pandu")
+        )
+        val skkDefaults = listOf(
+            SkuSkkItem(id = "skk_seed_${baseTs}_1", orderNo = 1, category = "SKK", pointTitle = "SKK Pertolongan Pertama Pada Kecelakaan (P3K) tingkat Purwa", materialNote = "Penanganan luka ringan & pembalutan"),
+            SkuSkkItem(id = "skk_seed_${baseTs}_2", orderNo = 2, category = "SKK", pointTitle = "SKK Pengatur Rumah / Kerapian & Kemandirian Pribadi", materialNote = "Kebersihan lingkungan & tata ruang"),
+            SkuSkkItem(id = "skk_seed_${baseTs}_3", orderNo = 3, category = "SKK", pointTitle = "SKK Juru Kebun & Pelestarian Lingkungan Hidup", materialNote = "Menanam & merawat tanaman sekolah")
+        )
+        val toInsert = when (cleanCat) {
+            "SKU" -> if (currentItems.any { it.category.equals("SKU", ignoreCase = true) }) emptyList() else skuDefaults
+            "SKK" -> if (currentItems.any { it.category.equals("SKK", ignoreCase = true) }) emptyList() else skkDefaults
+            else -> if (currentItems.isEmpty()) skuDefaults + skkDefaults else emptyList()
+        }
+        if (toInsert.isEmpty()) {
+            _feedbackMessage.value = "Tabel sudah memiliki daftar poin."
             return
         }
-        val defaults = listOf(
-            SkuSkkItem(orderNo = 1, category = "SKU", pointTitle = "Taat menjalankan ibadah sesuai agama dan kepercayaannya"),
-            SkuSkkItem(orderNo = 2, category = "SKU", pointTitle = "Mengetahui serta mempraktikkan Tri Satya dan Dasa Darma"),
-            SkuSkkItem(orderNo = 3, category = "SKU", pointTitle = "Mampu melaksanakan baris-berbaris (PBB) dasar dengan benar"),
-            SkuSkkItem(orderNo = 4, category = "SKU", pointTitle = "Mampu membuat simpul mati, hidup, anyam, pangkal, dan jangkar"),
-            SkuSkkItem(orderNo = 5, category = "SKU", pointTitle = "Memahami arti lambang Gerakan Pramuka dan sejarah kepanduan"),
-            SkuSkkItem(orderNo = 6, category = "SKK", pointTitle = "SKK Pertolongan Pertama Pada Kecelakaan (P3K) tingkat Purwa"),
-            SkuSkkItem(orderNo = 7, category = "SKK", pointTitle = "SKK Pengatur Rumah / Kerapian & Kemandirian Pribadi"),
-            SkuSkkItem(orderNo = 8, category = "SKK", pointTitle = "SKK Juru Kebun & Pelestarian Lingkungan Hidup")
-        )
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                val createdList = mutableListOf<SkuSkkItem>()
-                defaults.forEach { sample ->
-                    repository.saveSkuSkkItem(sample).onSuccess { createdList += it }
-                }
-                if (createdList.isNotEmpty()) {
-                    updatePortalSnapshot { snap ->
-                        snap.copy(skuSkkItems = createdList.sortedBy { it.orderNo })
-                    }
-                    _feedbackMessage.value = "${createdList.size} contoh poin SKU & SKK berhasil dibuat!"
-                }
-            } finally {
-                _isBusy.value = false
-            }
+        updatePortalSnapshot { snap ->
+            snap.copy(skuSkkItems = currentItems + toInsert)
         }
+        _feedbackMessage.value = "${toInsert.size} contoh poin ${cleanCat.ifBlank { "SKU & SKK" }} berhasil dibuat!"
     }
 
-    fun saveAchievement(achievement: Achievement) =
-        runMutation("Prestasi berhasil disimpan") { repository.saveAchievement(achievement) }
+    fun saveAchievement(achievement: Achievement) {
+        val localId = achievement.id.ifBlank { "local_ach_${System.currentTimeMillis()}" }
+        val optimistic = achievement.copy(id = localId, userId = currentUserId)
+        updatePendingOverrides { p ->
+            p.copy(upsertedAchievements = p.upsertedAchievements + (localId to optimistic), deletedAchievementIds = p.deletedAchievementIds - localId)
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.achievements.filterNot { it.id == localId || (achievement.id.isNotBlank() && it.id == achievement.id) }
+            snap.copy(achievements = rest + optimistic)
+        }
+        runMutation(
+            successMessage = "Prestasi berhasil disimpan",
+            onCommitSuccess = { updatePendingOverrides { it.copy(upsertedAchievements = it.upsertedAchievements - localId) } },
+            onRollbackLocal = { updatePendingOverrides { it.copy(upsertedAchievements = it.upsertedAchievements - localId) } }
+        ) { repository.saveAchievement(achievement) }
+    }
 
-    fun deleteAchievement(id: String) =
-        runMutation("Prestasi dihapus") { repository.deleteAchievement(id) }
+    fun deleteAchievement(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(upsertedAchievements = p.upsertedAchievements - id, deletedAchievementIds = p.deletedAchievementIds + id)
+        }
+        updatePortalSnapshot { snap -> snap.copy(achievements = snap.achievements.filterNot { it.id == id }) }
+        runMutation(
+            successMessage = "Prestasi dihapus",
+            onCommitSuccess = { updatePendingOverrides { it.copy(deletedAchievementIds = it.deletedAchievementIds - id) } }
+        ) { repository.deleteAchievement(id) }
+    }
 
-    fun saveInventoryItem(item: InventoryItem) =
-        runMutation("Data inventaris disimpan") { repository.saveInventoryItem(item) }
+    fun saveInventoryItem(item: InventoryItem) {
+        val localId = item.id.ifBlank { "local_inv_${System.currentTimeMillis()}" }
+        val optimistic = item.copy(id = localId, userId = currentUserId)
+        updatePendingOverrides { p ->
+            p.copy(upsertedInventory = p.upsertedInventory + (localId to optimistic), deletedInventoryIds = p.deletedInventoryIds - localId)
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.inventoryItems.filterNot { it.id == localId || (item.id.isNotBlank() && it.id == item.id) }
+            snap.copy(inventoryItems = rest + optimistic)
+        }
+        runMutation(
+            successMessage = "Data inventaris disimpan",
+            onCommitSuccess = { updatePendingOverrides { it.copy(upsertedInventory = it.upsertedInventory - localId) } },
+            onRollbackLocal = { updatePendingOverrides { it.copy(upsertedInventory = it.upsertedInventory - localId) } }
+        ) { repository.saveInventoryItem(item) }
+    }
 
-    fun deleteInventoryItem(id: String) =
-        runMutation("Barang inventaris dihapus") { repository.deleteInventoryItem(id) }
+    fun deleteInventoryItem(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(upsertedInventory = p.upsertedInventory - id, deletedInventoryIds = p.deletedInventoryIds + id)
+        }
+        updatePortalSnapshot { snap -> snap.copy(inventoryItems = snap.inventoryItems.filterNot { it.id == id }) }
+        runMutation(
+            successMessage = "Barang inventaris dihapus",
+            onCommitSuccess = { updatePendingOverrides { it.copy(deletedInventoryIds = it.deletedInventoryIds - id) } }
+        ) { repository.deleteInventoryItem(id) }
+    }
 
     fun recordInventoryTransaction(
         item: InventoryItem,
@@ -1807,17 +2313,61 @@ class BaristamaViewModel(
         repository.recordInventoryTransaction(item, txType, qty, note, date)
     }
 
-    fun saveGalleryPhoto(photo: GalleryPhoto) =
-        runMutation("Foto dokumentasi disimpan") { repository.saveGalleryPhoto(photo) }
+    fun saveGalleryPhoto(photo: GalleryPhoto) {
+        val localId = photo.id.ifBlank { "local_gal_${System.currentTimeMillis()}" }
+        val optimistic = photo.copy(id = localId, userId = currentUserId)
+        updatePendingOverrides { p ->
+            p.copy(upsertedGallery = p.upsertedGallery + (localId to optimistic), deletedGalleryIds = p.deletedGalleryIds - localId)
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.galleryPhotos.filterNot { it.id == localId || (photo.id.isNotBlank() && it.id == photo.id) }
+            snap.copy(galleryPhotos = rest + optimistic)
+        }
+        runMutation(
+            successMessage = "Foto dokumentasi disimpan",
+            onCommitSuccess = { updatePendingOverrides { it.copy(upsertedGallery = it.upsertedGallery - localId) } },
+            onRollbackLocal = { updatePendingOverrides { it.copy(upsertedGallery = it.upsertedGallery - localId) } }
+        ) { repository.saveGalleryPhoto(photo) }
+    }
 
-    fun deleteGalleryPhoto(id: String) =
-        runMutation("Foto dihapus dari galeri") { repository.deleteGalleryPhoto(id) }
+    fun deleteGalleryPhoto(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(upsertedGallery = p.upsertedGallery - id, deletedGalleryIds = p.deletedGalleryIds + id)
+        }
+        updatePortalSnapshot { snap -> snap.copy(galleryPhotos = snap.galleryPhotos.filterNot { it.id == id }) }
+        runMutation(
+            successMessage = "Foto dihapus dari galeri",
+            onCommitSuccess = { updatePendingOverrides { it.copy(deletedGalleryIds = it.deletedGalleryIds - id) } }
+        ) { repository.deleteGalleryPhoto(id) }
+    }
 
-    fun saveAnnouncement(announcement: Announcement) =
-        runMutation("Pengumuman diterbitkan") { repository.saveAnnouncement(announcement) }
+    fun saveAnnouncement(announcement: Announcement) {
+        val localId = announcement.id.ifBlank { "local_ann_${System.currentTimeMillis()}" }
+        val optimistic = announcement.copy(id = localId, userId = currentUserId)
+        updatePendingOverrides { p ->
+            p.copy(upsertedAnnouncements = p.upsertedAnnouncements + (localId to optimistic), deletedAnnouncementIds = p.deletedAnnouncementIds - localId)
+        }
+        updatePortalSnapshot { snap ->
+            val rest = snap.announcements.filterNot { it.id == localId || (announcement.id.isNotBlank() && it.id == announcement.id) }
+            snap.copy(announcements = rest + optimistic)
+        }
+        runMutation(
+            successMessage = "Pengumuman diterbitkan",
+            onCommitSuccess = { updatePendingOverrides { it.copy(upsertedAnnouncements = it.upsertedAnnouncements - localId) } },
+            onRollbackLocal = { updatePendingOverrides { it.copy(upsertedAnnouncements = it.upsertedAnnouncements - localId) } }
+        ) { repository.saveAnnouncement(announcement) }
+    }
 
-    fun deleteAnnouncement(id: String) =
-        runMutation("Pengumuman dihapus") { repository.deleteAnnouncement(id) }
+    fun deleteAnnouncement(id: String) {
+        updatePendingOverrides { p ->
+            p.copy(upsertedAnnouncements = p.upsertedAnnouncements - id, deletedAnnouncementIds = p.deletedAnnouncementIds + id)
+        }
+        updatePortalSnapshot { snap -> snap.copy(announcements = snap.announcements.filterNot { it.id == id }) }
+        runMutation(
+            successMessage = "Pengumuman dihapus",
+            onCommitSuccess = { updatePendingOverrides { it.copy(deletedAnnouncementIds = it.deletedAnnouncementIds - id) } }
+        ) { repository.deleteAnnouncement(id) }
+    }
 
     fun clearAllOperationalData() = runMutation("Seluruh data operasional dibersihkan (kurikulum tetap aman)") {
         repository.resetAndReseedDemoData(currentUserId, userDisplayName, userEmail)

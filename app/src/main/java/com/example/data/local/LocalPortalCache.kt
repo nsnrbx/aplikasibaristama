@@ -45,6 +45,40 @@ data class CachedPortalSnapshot(
     val appConfig: BaristamaAppConfig = BaristamaAppConfig()
 )
 
+data class PendingLocalOverrides(
+    val hostUserId: String = "",
+    val seededHostUids: Set<String> = emptySet(),
+    val syncedVersionByUid: Map<String, Int> = emptyMap(),
+    val upsertedMembers: Map<String, ScoutMember> = emptyMap(),
+    val deletedMemberIds: Set<String> = emptySet(),
+    val upsertedStaff: Map<String, StaffAccount> = emptyMap(),
+    val deletedStaffIds: Set<String> = emptySet(),
+    val upsertedSkuItems: Map<String, SkuSkkItem> = emptyMap(),
+    val deletedSkuItemIds: Set<String> = emptySet(),
+    val upsertedSkuStatuses: Map<String, SkuSkkStatus> = emptyMap(),
+    val upsertedAgenda: Map<String, AgendaEvent> = emptyMap(),
+    val deletedAgendaIds: Set<String> = emptySet(),
+    val upsertedAnnouncements: Map<String, Announcement> = emptyMap(),
+    val deletedAnnouncementIds: Set<String> = emptySet(),
+    val upsertedMaterials: Map<String, LearningMaterial> = emptyMap(),
+    val deletedMaterialIds: Set<String> = emptySet(),
+    val upsertedQuestions: Map<String, QuizQuestion> = emptyMap(),
+    val deletedQuestionIds: Set<String> = emptySet(),
+    val upsertedAssessments: Map<String, MemberAssessment> = emptyMap(),
+    val deletedAssessmentIds: Set<String> = emptySet(),
+    val upsertedAchievements: Map<String, Achievement> = emptyMap(),
+    val deletedAchievementIds: Set<String> = emptySet(),
+    val upsertedInventory: Map<String, InventoryItem> = emptyMap(),
+    val deletedInventoryIds: Set<String> = emptySet(),
+    val upsertedGallery: Map<String, GalleryPhoto> = emptyMap(),
+    val deletedGalleryIds: Set<String> = emptySet(),
+    val upsertedSessions: Map<String, AttendanceSession> = emptyMap(),
+    val deletedSessionIds: Set<String> = emptySet(),
+    val upsertedRecords: Map<String, AttendanceRecord> = emptyMap(),
+    val deletedRecordIds: Set<String> = emptySet(),
+    val appConfigOverride: BaristamaAppConfig? = null
+)
+
 data class SavedLoginPrefs(
     val rememberLogin: Boolean = true,
     val savedUsername: String = "",
@@ -54,8 +88,31 @@ data class SavedLoginPrefs(
 )
 
 class LocalPortalCache(context: Context) {
-    private val cacheFile = File(context.applicationContext.filesDir, "baristama_portal_cache.json")
-    private val savedLoginFile = File(context.applicationContext.filesDir, "baristama_saved_login.json")
+    private val appContext = context.applicationContext
+    private val cacheFile = File(appContext.filesDir, "baristama_portal_cache.json")
+    private val savedLoginFile = File(appContext.filesDir, "baristama_saved_login.json")
+    private val pendingSyncFile = File(appContext.filesDir, "baristama_pending_sync.json")
+    private val skuPdfDir = File(appContext.filesDir, "baristama_sku_pdf_cache")
+
+    fun saveSkuPdfBytes(itemId: String, bytes: ByteArray): String {
+        val safeId = itemId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "sku_${System.currentTimeMillis()}" }
+        skuPdfDir.mkdirs()
+        val file = File(skuPdfDir, "$safeId.pdf")
+        file.writeBytes(bytes)
+        return file.absolutePath
+    }
+
+    fun readSkuPdfBytes(localPdfPath: String): ByteArray? {
+        if (localPdfPath.isBlank()) return null
+        val file = File(localPdfPath)
+        if (!file.exists() || file.length() <= 0L) return null
+        return runCatching { file.readBytes() }.getOrNull()
+    }
+
+    fun deleteSkuPdf(localPdfPath: String) {
+        if (localPdfPath.isBlank()) return
+        runCatching { File(localPdfPath).delete() }
+    }
 
     fun load(): CachedPortalSnapshot {
         if (!cacheFile.exists()) return CachedPortalSnapshot()
@@ -87,248 +144,141 @@ class LocalPortalCache(context: Context) {
         }.getOrElse { CachedPortalSnapshot() }
     }
 
+    fun loadPending(): PendingLocalOverrides {
+        if (!pendingSyncFile.exists()) return PendingLocalOverrides()
+        return runCatching {
+            val o = JSONObject(pendingSyncFile.readText())
+            val versionObj = o.optJSONObject("syncedVersionByUid")
+            val versionMap = buildMap<String, Int> {
+                versionObj?.keys()?.forEach { k -> put(k, versionObj.optInt(k, 0)) }
+            }
+            PendingLocalOverrides(
+                hostUserId = o.optString("hostUserId", ""),
+                seededHostUids = o.optJSONArray("seededHostUids").toStringList().toSet(),
+                syncedVersionByUid = versionMap,
+                upsertedMembers = o.optJSONArray("upsertedMembers").toMemberList().associateBy { it.id },
+                deletedMemberIds = o.optJSONArray("deletedMemberIds").toStringList().toSet(),
+                upsertedStaff = o.optJSONArray("upsertedStaff").toStaffList().associateBy { it.id },
+                deletedStaffIds = o.optJSONArray("deletedStaffIds").toStringList().toSet(),
+                upsertedSkuItems = o.optJSONArray("upsertedSkuItems").toSkuSkkItemList().associateBy { it.id },
+                deletedSkuItemIds = o.optJSONArray("deletedSkuItemIds").toStringList().toSet(),
+                upsertedSkuStatuses = o.optJSONArray("upsertedSkuStatuses").toSkuSkkStatusList().associateBy { it.id },
+                upsertedAgenda = o.optJSONArray("upsertedAgenda").toAgendaList().associateBy { it.id },
+                deletedAgendaIds = o.optJSONArray("deletedAgendaIds").toStringList().toSet(),
+                upsertedAnnouncements = o.optJSONArray("upsertedAnnouncements").toAnnouncementList().associateBy { it.id },
+                deletedAnnouncementIds = o.optJSONArray("deletedAnnouncementIds").toStringList().toSet(),
+                upsertedMaterials = o.optJSONArray("upsertedMaterials").toMaterialList().associateBy { it.id },
+                deletedMaterialIds = o.optJSONArray("deletedMaterialIds").toStringList().toSet(),
+                upsertedQuestions = o.optJSONArray("upsertedQuestions").toQuestionList().associateBy { it.id },
+                deletedQuestionIds = o.optJSONArray("deletedQuestionIds").toStringList().toSet(),
+                upsertedAssessments = o.optJSONArray("upsertedAssessments").toAssessmentList().associateBy { it.id },
+                deletedAssessmentIds = o.optJSONArray("deletedAssessmentIds").toStringList().toSet(),
+                upsertedAchievements = o.optJSONArray("upsertedAchievements").toAchievementList().associateBy { it.id },
+                deletedAchievementIds = o.optJSONArray("deletedAchievementIds").toStringList().toSet(),
+                upsertedInventory = o.optJSONArray("upsertedInventory").toInventoryList().associateBy { it.id },
+                deletedInventoryIds = o.optJSONArray("deletedInventoryIds").toStringList().toSet(),
+                upsertedGallery = o.optJSONArray("upsertedGallery").toGalleryList().associateBy { it.id },
+                deletedGalleryIds = o.optJSONArray("deletedGalleryIds").toStringList().toSet(),
+                upsertedSessions = o.optJSONArray("upsertedSessions").toSessionList().associateBy { it.id },
+                deletedSessionIds = o.optJSONArray("deletedSessionIds").toStringList().toSet(),
+                upsertedRecords = o.optJSONArray("upsertedRecords").toRecordList().associateBy { it.id },
+                deletedRecordIds = o.optJSONArray("deletedRecordIds").toStringList().toSet(),
+                appConfigOverride = o.optJSONObject("appConfigOverride")?.toAppConfig()
+            )
+        }.getOrElse { PendingLocalOverrides() }
+    }
+
+    @Synchronized
+    fun savePending(pending: PendingLocalOverrides) {
+        runCatching {
+            val root = JSONObject().apply {
+                put("hostUserId", pending.hostUserId)
+                put("seededHostUids", JSONArray(pending.seededHostUids.toList()))
+                put("syncedVersionByUid", JSONObject().apply {
+                    pending.syncedVersionByUid.forEach { (k, v) -> put(k, v) }
+                })
+                put("upsertedMembers", JSONArray().apply { pending.upsertedMembers.values.forEach { put(it.toJson()) } })
+                put("deletedMemberIds", JSONArray(pending.deletedMemberIds.toList()))
+                put("upsertedStaff", JSONArray().apply { pending.upsertedStaff.values.forEach { put(it.toJson()) } })
+                put("deletedStaffIds", JSONArray(pending.deletedStaffIds.toList()))
+                put("upsertedSkuItems", JSONArray().apply { pending.upsertedSkuItems.values.forEach { put(it.toJson()) } })
+                put("deletedSkuItemIds", JSONArray(pending.deletedSkuItemIds.toList()))
+                put("upsertedSkuStatuses", JSONArray().apply { pending.upsertedSkuStatuses.values.forEach { put(it.toJson()) } })
+                put("upsertedAgenda", JSONArray().apply { pending.upsertedAgenda.values.forEach { put(it.toJson()) } })
+                put("deletedAgendaIds", JSONArray(pending.deletedAgendaIds.toList()))
+                put("upsertedAnnouncements", JSONArray().apply { pending.upsertedAnnouncements.values.forEach { put(it.toJson()) } })
+                put("deletedAnnouncementIds", JSONArray(pending.deletedAnnouncementIds.toList()))
+                put("upsertedMaterials", JSONArray().apply { pending.upsertedMaterials.values.forEach { put(it.toJson()) } })
+                put("deletedMaterialIds", JSONArray(pending.deletedMaterialIds.toList()))
+                put("upsertedQuestions", JSONArray().apply { pending.upsertedQuestions.values.forEach { put(it.toJson()) } })
+                put("deletedQuestionIds", JSONArray(pending.deletedQuestionIds.toList()))
+                put("upsertedAssessments", JSONArray().apply { pending.upsertedAssessments.values.forEach { put(it.toJson()) } })
+                put("deletedAssessmentIds", JSONArray(pending.deletedAssessmentIds.toList()))
+                put("upsertedAchievements", JSONArray().apply { pending.upsertedAchievements.values.forEach { put(it.toJson()) } })
+                put("deletedAchievementIds", JSONArray(pending.deletedAchievementIds.toList()))
+                put("upsertedInventory", JSONArray().apply { pending.upsertedInventory.values.forEach { put(it.toJson()) } })
+                put("deletedInventoryIds", JSONArray(pending.deletedInventoryIds.toList()))
+                put("upsertedGallery", JSONArray().apply { pending.upsertedGallery.values.forEach { put(it.toJson()) } })
+                put("deletedGalleryIds", JSONArray(pending.deletedGalleryIds.toList()))
+                put("upsertedSessions", JSONArray().apply { pending.upsertedSessions.values.forEach { put(it.toJson()) } })
+                put("deletedSessionIds", JSONArray(pending.deletedSessionIds.toList()))
+                put("upsertedRecords", JSONArray().apply { pending.upsertedRecords.values.forEach { put(it.toJson()) } })
+                put("deletedRecordIds", JSONArray(pending.deletedRecordIds.toList()))
+                pending.appConfigOverride?.let { put("appConfigOverride", it.toJsonObject()) }
+            }
+            pendingSyncFile.writeText(root.toString())
+        }
+    }
+
+    fun isWorkspaceSeeded(uid: String): Boolean {
+        if (uid.isBlank()) return false
+        return uid in loadPending().seededHostUids
+    }
+
+    fun markWorkspaceSeeded(uid: String) {
+        if (uid.isBlank()) return
+        val current = loadPending()
+        if (uid in current.seededHostUids) return
+        savePending(current.copy(seededHostUids = current.seededHostUids + uid))
+    }
+
+    fun getLastSyncedVersionCode(uid: String): Int {
+        if (uid.isBlank()) return 0
+        return loadPending().syncedVersionByUid[uid] ?: 0
+    }
+
+    fun markVersionSynced(uid: String, versionCode: Int) {
+        if (uid.isBlank()) return
+        val current = loadPending()
+        if ((current.syncedVersionByUid[uid] ?: 0) >= versionCode) return
+        savePending(
+            current.copy(syncedVersionByUid = current.syncedVersionByUid + (uid to versionCode))
+        )
+    }
+
     fun save(snapshot: CachedPortalSnapshot) {
         runCatching {
             val root = JSONObject().apply {
                 put("hostUserId", snapshot.hostUserId)
                 put("hostAdminName", snapshot.hostAdminName)
                 put("staffAccounts", JSONArray().apply {
-                    snapshot.staffAccounts.forEach { s ->
-                        put(JSONObject().apply {
-                            put("id", s.id)
-                            put("userId", s.userId)
-                            put("username", s.username)
-                            put("pinCode", s.pinCode)
-                            put("fullName", s.fullName)
-                            put("role", s.role)
-                            put("linkedMemberId", s.linkedMemberId)
-                            put("active", s.active)
-                        })
-                    }
+                    snapshot.staffAccounts.forEach { s -> put(s.toJson()) }
                 })
-                put("members", JSONArray().apply {
-                    snapshot.members.forEach { m ->
-                        put(JSONObject().apply {
-                            put("id", m.id)
-                            put("nia", m.nia)
-                            put("fullName", m.fullName)
-                            put("gender", m.gender)
-                            put("birthPlace", m.birthPlace)
-                            put("birthDate", m.birthDate)
-                            put("className", m.className)
-                            put("regu", m.regu)
-                            put("roleInRegu", m.roleInRegu)
-                            put("address", m.address)
-                            put("parentName", m.parentName)
-                            put("parentPhone", m.parentPhone)
-                            put("joinDate", m.joinDate)
-                            put("status", m.status)
-                            put("photoUri", m.photoUri)
-                            put("qrCode", m.qrCode)
-                        })
-                    }
-                })
-                put("sessions", JSONArray().apply {
-                    snapshot.sessions.forEach { s ->
-                        put(JSONObject().apply {
-                            put("id", s.id)
-                            put("date", s.date)
-                            put("topic", s.topic)
-                            put("reguFilter", s.reguFilter)
-                            put("classFilter", s.classFilter)
-                            put("notes", s.notes)
-                            put("createdBy", s.createdBy)
-                        })
-                    }
-                })
-                put("records", JSONArray().apply {
-                    snapshot.records.forEach { r ->
-                        put(JSONObject().apply {
-                            put("id", r.id)
-                            put("sessionId", r.sessionId)
-                            put("memberId", r.memberId)
-                            put("date", r.date)
-                            put("status", r.status)
-                            put("note", r.note)
-                        })
-                    }
-                })
-                put("materials", JSONArray().apply {
-                    snapshot.materials.forEach { m ->
-                        put(JSONObject().apply {
-                            put("id", m.id)
-                            put("title", m.title)
-                            put("category", m.category)
-                            put("description", m.description)
-                            put("objectives", m.objectives)
-                            put("content", m.content)
-                            put("videoUrl", m.videoUrl)
-                            put("pdfFileName", m.pdfFileName)
-                            put("pdfPageCount", m.pdfPageCount)
-                            put("pdfChunkCount", m.pdfChunkCount)
-                            if (m.pdfData.length <= 700_000) {
-                                put("pdfData", m.pdfData)
-                            }
-                            put("completed", m.completed)
-                            put("createdBy", m.createdBy)
-                        })
-                    }
-                })
-                put("quizQuestions", JSONArray().apply {
-                    snapshot.quizQuestions.forEach { q ->
-                        put(JSONObject().apply {
-                            put("id", q.id)
-                            put("category", q.category)
-                            put("questionType", q.questionType)
-                            put("prompt", q.prompt)
-                            put("options", JSONArray(q.options))
-                            put("correctAnswer", q.correctAnswer)
-                            put("explanation", q.explanation)
-                            put("symbolHint", q.symbolHint)
-                            put("photoUri", q.photoUri)
-                        })
-                    }
-                })
-                put("quizAttempts", JSONArray().apply {
-                    snapshot.quizAttempts.forEach { a ->
-                        put(JSONObject().apply {
-                            put("id", a.id)
-                            put("participantName", a.participantName)
-                            put("category", a.category)
-                            put("score", a.score)
-                            put("totalQuestions", a.totalQuestions)
-                            put("durationSeconds", a.durationSeconds)
-                        })
-                    }
-                })
-                put("agendaEvents", JSONArray().apply {
-                    snapshot.agendaEvents.forEach { e ->
-                        put(JSONObject().apply {
-                            put("id", e.id)
-                            put("title", e.title)
-                            put("category", e.category)
-                            put("date", e.date)
-                            put("time", e.time)
-                            put("location", e.location)
-                            put("description", e.description)
-                            put("picName", e.picName)
-                            put("participants", e.participants)
-                            put("equipment", e.equipment)
-                            put("status", e.status)
-                            put("reminderEnabled", e.reminderEnabled)
-                            put("documentationNote", e.documentationNote)
-                        })
-                    }
-                })
-                put("assessments", JSONArray().apply {
-                    snapshot.assessments.forEach { a ->
-                        put(JSONObject().apply {
-                            put("id", a.id)
-                            put("memberId", a.memberId)
-                            put("date", a.date)
-                            put("periodLabel", a.periodLabel)
-                            put("characterScores", JSONObject(a.characterScores))
-                            put("knowledgeScores", JSONObject(a.knowledgeScores))
-                            put("skillScores", JSONObject(a.skillScores))
-                            put("averageScore", a.averageScore)
-                            put("coachNotes", a.coachNotes)
-                            put("evaluatorName", a.evaluatorName)
-                        })
-                    }
-                })
-                put("skuSkkItems", JSONArray().apply {
-                    snapshot.skuSkkItems.forEach { s ->
-                        put(JSONObject().apply {
-                            put("id", s.id)
-                            put("userId", s.userId)
-                            put("orderNo", s.orderNo)
-                            put("pointTitle", s.pointTitle)
-                            put("category", s.category)
-                        })
-                    }
-                })
-                put("skuSkkStatuses", JSONArray().apply {
-                    snapshot.skuSkkStatuses.forEach { st ->
-                        put(JSONObject().apply {
-                            put("id", st.id)
-                            put("userId", st.userId)
-                            put("memberId", st.memberId)
-                            put("itemId", st.itemId)
-                            put("passed", st.passed)
-                            put("evaluatorName", st.evaluatorName)
-                        })
-                    }
-                })
-                put("achievements", JSONArray().apply {
-                    snapshot.achievements.forEach { a ->
-                        put(JSONObject().apply {
-                            put("id", a.id)
-                            put("title", a.title)
-                            put("level", a.level)
-                            put("date", a.date)
-                            put("participantOrRegu", a.participantOrRegu)
-                            put("competitionCategory", a.competitionCategory)
-                            put("rank", a.rank)
-                            put("trophyCount", a.trophyCount)
-                            put("description", a.description)
-                            put("photoUri", a.photoUri)
-                            put("certificateNote", a.certificateNote)
-                        })
-                    }
-                })
-                put("inventoryItems", JSONArray().apply {
-                    snapshot.inventoryItems.forEach { i ->
-                        put(JSONObject().apply {
-                            put("id", i.id)
-                            put("name", i.name)
-                            put("category", i.category)
-                            put("quantity", i.quantity)
-                            put("availableQty", i.availableQty)
-                            put("condition", i.condition)
-                            put("purchaseDate", i.purchaseDate)
-                            put("storageLocation", i.storageLocation)
-                            put("notes", i.notes)
-                        })
-                    }
-                })
-                put("inventoryTransactions", JSONArray().apply {
-                    snapshot.inventoryTransactions.forEach { t ->
-                        put(JSONObject().apply {
-                            put("id", t.id)
-                            put("itemId", t.itemId)
-                            put("itemName", t.itemName)
-                            put("txType", t.txType)
-                            put("quantity", t.quantity)
-                            put("borrowerOrNote", t.borrowerOrNote)
-                            put("date", t.date)
-                        })
-                    }
-                })
-                put("galleryPhotos", JSONArray().apply {
-                    snapshot.galleryPhotos.forEach { g ->
-                        put(JSONObject().apply {
-                            put("id", g.id)
-                            put("title", g.title)
-                            put("date", g.date)
-                            put("description", g.description)
-                            put("category", g.category)
-                            put("photoUri", g.photoUri)
-                            put("presetKey", g.presetKey)
-                        })
-                    }
-                })
-                put("announcements", JSONArray().apply {
-                    snapshot.announcements.forEach { n ->
-                        put(JSONObject().apply {
-                            put("id", n.id)
-                            put("title", n.title)
-                            put("body", n.body)
-                            put("author", n.author)
-                            put("date", n.date)
-                            put("pinned", n.pinned)
-                        })
-                    }
-                })
+                put("members", JSONArray().apply { snapshot.members.forEach { put(it.toJson()) } })
+                put("sessions", JSONArray().apply { snapshot.sessions.forEach { put(it.toJson()) } })
+                put("records", JSONArray().apply { snapshot.records.forEach { put(it.toJson()) } })
+                put("materials", JSONArray().apply { snapshot.materials.forEach { put(it.toJson()) } })
+                put("quizQuestions", JSONArray().apply { snapshot.quizQuestions.forEach { put(it.toJson()) } })
+                put("quizAttempts", JSONArray().apply { snapshot.quizAttempts.forEach { put(it.toJson()) } })
+                put("agendaEvents", JSONArray().apply { snapshot.agendaEvents.forEach { put(it.toJson()) } })
+                put("assessments", JSONArray().apply { snapshot.assessments.forEach { put(it.toJson()) } })
+                put("skuSkkItems", JSONArray().apply { snapshot.skuSkkItems.forEach { put(it.toJson()) } })
+                put("skuSkkStatuses", JSONArray().apply { snapshot.skuSkkStatuses.forEach { put(it.toJson()) } })
+                put("achievements", JSONArray().apply { snapshot.achievements.forEach { put(it.toJson()) } })
+                put("inventoryItems", JSONArray().apply { snapshot.inventoryItems.forEach { put(it.toJson()) } })
+                put("inventoryTransactions", JSONArray().apply { snapshot.inventoryTransactions.forEach { put(it.toJson()) } })
+                put("galleryPhotos", JSONArray().apply { snapshot.galleryPhotos.forEach { put(it.toJson()) } })
+                put("announcements", JSONArray().apply { snapshot.announcements.forEach { put(it.toJson()) } })
                 put("appConfig", snapshot.appConfig.toJsonObject())
             }
             cacheFile.writeText(root.toString())
@@ -832,7 +782,11 @@ private fun JSONArray?.toSkuSkkItemList(): List<SkuSkkItem> {
             userId = o.optString("userId"),
             orderNo = o.optLong("orderNo", (i + 1).toLong()).coerceAtLeast(1L),
             pointTitle = o.optString("pointTitle"),
-            category = o.optString("category", "SKU").ifBlank { "SKU" }
+            category = o.optString("category", "SKU").ifBlank { "SKU" },
+            materialNote = o.optString("materialNote"),
+            pdfFileName = o.optString("pdfFileName"),
+            pdfPageCount = o.optLong("pdfPageCount", 0L).coerceAtLeast(0L),
+            localPdfPath = o.optString("localPdfPath")
         )
     }
 }
@@ -850,4 +804,197 @@ private fun JSONArray?.toSkuSkkStatusList(): List<SkuSkkStatus> {
             evaluatorName = o.optString("evaluatorName")
         )
     }
+}
+
+private fun StaffAccount.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("userId", userId)
+    put("username", username)
+    put("pinCode", pinCode)
+    put("fullName", fullName)
+    put("role", role)
+    put("linkedMemberId", linkedMemberId)
+    put("active", active)
+}
+
+private fun ScoutMember.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("nia", nia)
+    put("fullName", fullName)
+    put("gender", gender)
+    put("birthPlace", birthPlace)
+    put("birthDate", birthDate)
+    put("className", className)
+    put("regu", regu)
+    put("roleInRegu", roleInRegu)
+    put("address", address)
+    put("parentName", parentName)
+    put("parentPhone", parentPhone)
+    put("joinDate", joinDate)
+    put("status", status)
+    put("photoUri", photoUri)
+    put("qrCode", qrCode)
+}
+
+private fun AttendanceSession.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("date", date)
+    put("topic", topic)
+    put("reguFilter", reguFilter)
+    put("classFilter", classFilter)
+    put("notes", notes)
+    put("createdBy", createdBy)
+}
+
+private fun AttendanceRecord.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("sessionId", sessionId)
+    put("memberId", memberId)
+    put("date", date)
+    put("status", status)
+    put("note", note)
+}
+
+private fun LearningMaterial.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("title", title)
+    put("category", category)
+    put("description", description)
+    put("objectives", objectives)
+    put("content", content)
+    put("videoUrl", videoUrl)
+    put("pdfFileName", pdfFileName)
+    put("pdfPageCount", pdfPageCount)
+    put("pdfChunkCount", pdfChunkCount)
+    if (pdfData.length <= 700_000) {
+        put("pdfData", pdfData)
+    }
+    put("completed", completed)
+    put("createdBy", createdBy)
+}
+
+private fun QuizQuestion.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("category", category)
+    put("questionType", questionType)
+    put("prompt", prompt)
+    put("options", JSONArray(options))
+    put("correctAnswer", correctAnswer)
+    put("explanation", explanation)
+    put("symbolHint", symbolHint)
+    put("photoUri", photoUri)
+}
+
+private fun QuizAttempt.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("participantName", participantName)
+    put("category", category)
+    put("score", score)
+    put("totalQuestions", totalQuestions)
+    put("durationSeconds", durationSeconds)
+}
+
+private fun AgendaEvent.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("title", title)
+    put("category", category)
+    put("date", date)
+    put("time", time)
+    put("location", location)
+    put("description", description)
+    put("picName", picName)
+    put("participants", participants)
+    put("equipment", equipment)
+    put("status", status)
+    put("reminderEnabled", reminderEnabled)
+    put("documentationNote", documentationNote)
+}
+
+private fun MemberAssessment.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("memberId", memberId)
+    put("date", date)
+    put("periodLabel", periodLabel)
+    put("characterScores", JSONObject(characterScores))
+    put("knowledgeScores", JSONObject(knowledgeScores))
+    put("skillScores", JSONObject(skillScores))
+    put("averageScore", averageScore)
+    put("coachNotes", coachNotes)
+    put("evaluatorName", evaluatorName)
+}
+
+private fun SkuSkkItem.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("userId", userId)
+    put("orderNo", orderNo)
+    put("pointTitle", pointTitle)
+    put("category", category)
+    put("materialNote", materialNote)
+    put("pdfFileName", pdfFileName)
+    put("pdfPageCount", pdfPageCount)
+    put("localPdfPath", localPdfPath)
+}
+
+private fun SkuSkkStatus.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("userId", userId)
+    put("memberId", memberId)
+    put("itemId", itemId)
+    put("passed", passed)
+    put("evaluatorName", evaluatorName)
+}
+
+private fun Achievement.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("title", title)
+    put("level", level)
+    put("date", date)
+    put("participantOrRegu", participantOrRegu)
+    put("competitionCategory", competitionCategory)
+    put("rank", rank)
+    put("trophyCount", trophyCount)
+    put("description", description)
+    put("photoUri", photoUri)
+    put("certificateNote", certificateNote)
+}
+
+private fun InventoryItem.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("name", name)
+    put("category", category)
+    put("quantity", quantity)
+    put("availableQty", availableQty)
+    put("condition", condition)
+    put("purchaseDate", purchaseDate)
+    put("storageLocation", storageLocation)
+    put("notes", notes)
+}
+
+private fun InventoryTransaction.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("itemId", itemId)
+    put("itemName", itemName)
+    put("txType", txType)
+    put("quantity", quantity)
+    put("borrowerOrNote", borrowerOrNote)
+    put("date", date)
+}
+
+private fun GalleryPhoto.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("title", title)
+    put("date", date)
+    put("description", description)
+    put("category", category)
+    put("photoUri", photoUri)
+    put("presetKey", presetKey)
+}
+
+private fun Announcement.toJson(): JSONObject = JSONObject().apply {
+    put("id", id)
+    put("title", title)
+    put("body", body)
+    put("author", author)
+    put("date", date)
+    put("pinned", pinned)
 }

@@ -664,14 +664,23 @@ data class SkuSkkItem(
     val orderNo: Long = 1L,
     val pointTitle: String = "",
     val category: String = "SKU",
+    val materialNote: String = "",
+    val pdfFileName: String = "",
+    val pdfPageCount: Long = 0L,
+    val localPdfPath: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val hasPdf: Boolean get() = pdfFileName.isNotBlank() && localPdfPath.isNotBlank()
+
     fun toCreateMap(uid: String): Map<String, Any> = mapOf(
         "userId" to uid,
         "orderNo" to orderNo.coerceIn(1L, 500L),
         "pointTitle" to pointTitle.trim().take(500),
         "category" to if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU",
+        "materialNote" to materialNote.trim().take(500),
+        "pdfFileName" to pdfFileName.trim().take(120),
+        "pdfPageCount" to pdfPageCount.coerceAtLeast(0L),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     )
@@ -680,6 +689,9 @@ data class SkuSkkItem(
         "orderNo" to orderNo.coerceIn(1L, 500L),
         "pointTitle" to pointTitle.trim().take(500),
         "category" to if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU",
+        "materialNote" to materialNote.trim().take(500),
+        "pdfFileName" to pdfFileName.trim().take(120),
+        "pdfPageCount" to pdfPageCount.coerceAtLeast(0L),
         "updatedAt" to FieldValue.serverTimestamp()
     )
 }

@@ -719,26 +719,46 @@ private fun SecurePdfViewerDialog(
     viewModel: BaristamaViewModel,
     onDismiss: () -> Unit
 ) {
+    PdfReaderModalDialog(
+        title = material.title,
+        fileName = material.pdfFileName,
+        cacheKey = "learning_${material.id}",
+        onLoadBytes = { viewModel.loadMaterialPdfBytes(material) },
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+internal fun PdfReaderModalDialog(
+    title: String,
+    fileName: String,
+    cacheKey: String,
+    onLoadBytes: suspend () -> Result<ByteArray>,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    var isLoading by remember(material.id) { mutableStateOf(true) }
-    var errorMsg by remember(material.id) { mutableStateOf<String?>(null) }
-    var pageCount by remember(material.id) { mutableIntStateOf(0) }
-    var currentPage by remember(material.id) { mutableIntStateOf(0) }
-    var zoom by remember(material.id) { mutableFloatStateOf(1f) }
-    var viewportWidthPx by remember(material.id) { mutableIntStateOf(1080) }
-    var renderedBitmap by remember(material.id) { mutableStateOf<Bitmap?>(null) }
+    var isLoading by remember(cacheKey) { mutableStateOf(true) }
+    var errorMsg by remember(cacheKey) { mutableStateOf<String?>(null) }
+    var pageCount by remember(cacheKey) { mutableIntStateOf(0) }
+    var currentPage by remember(cacheKey) { mutableIntStateOf(0) }
+    var zoom by remember(cacheKey) { mutableFloatStateOf(1f) }
+    var viewportWidthPx by remember(cacheKey) { mutableIntStateOf(1080) }
+    var renderedBitmap by remember(cacheKey) { mutableStateOf<Bitmap?>(null) }
 
-    val tempPdfFile = remember(material.id) {
-        File(context.cacheDir, "baristama_reader_${material.id.ifBlank { "doc" }}.pdf")
+    val safeKey = remember(cacheKey) {
+        cacheKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "doc" }
     }
-    var pfdState by remember(material.id) { mutableStateOf<ParcelFileDescriptor?>(null) }
-    var rendererState by remember(material.id) { mutableStateOf<PdfRenderer?>(null) }
+    val tempPdfFile = remember(safeKey) {
+        File(context.cacheDir, "baristama_reader_${safeKey}.pdf")
+    }
+    var pfdState by remember(cacheKey) { mutableStateOf<ParcelFileDescriptor?>(null) }
+    var rendererState by remember(cacheKey) { mutableStateOf<PdfRenderer?>(null) }
 
     // Block screenshots & screen recording on the host Activity window while PDF reader is open
-    DisposableEffect(material.id) {
+    DisposableEffect(cacheKey) {
         val hostActivity = context.findHostActivity()
         val hostWindow = hostActivity?.window
         val hadSecureBefore = hostWindow != null &&
@@ -756,10 +776,10 @@ private fun SecurePdfViewerDialog(
         }
     }
 
-    LaunchedEffect(material.id) {
+    LaunchedEffect(cacheKey) {
         isLoading = true
         errorMsg = null
-        val bytesResult = viewModel.loadMaterialPdfBytes(material)
+        val bytesResult = onLoadBytes()
         bytesResult.onSuccess { pdfBytes ->
             val openResult = withContext(Dispatchers.IO) {
                 runCatching {
@@ -863,16 +883,16 @@ private fun SecurePdfViewerDialog(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = material.title,
+                                text = title,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             val pageSubtitle = if (pageCount > 0) {
-                                "Halaman ${currentPage + 1} dari $pageCount • ${material.pdfFileName}"
+                                "Halaman ${currentPage + 1} dari $pageCount • $fileName"
                             } else {
-                                material.pdfFileName
+                                fileName
                             }
                             Text(
                                 text = pageSubtitle,
@@ -963,7 +983,7 @@ private fun SecurePdfViewerDialog(
                                     .fillMaxSize()
                                     .horizontalScroll(hScroll, enabled = zoom > 1.02f)
                                     .verticalScroll(vScroll, enabled = zoom > 1.02f)
-                                    .pointerInput(material.id) {
+                                    .pointerInput(cacheKey) {
                                         awaitEachGesture {
                                             awaitFirstDown(requireUnconsumed = false)
                                             do {
@@ -978,7 +998,7 @@ private fun SecurePdfViewerDialog(
                                             } while (event.changes.any { it.pressed })
                                         }
                                     }
-                                    .pointerInput(material.id, zoom) {
+                                    .pointerInput(cacheKey, zoom) {
                                         detectTapGestures(
                                             onDoubleTap = {
                                                 zoom = if (zoom > 1.1f) 1f else 1.75f

@@ -95,6 +95,21 @@ class BaristamaRepository(
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
+    @Volatile
+    private var writeCooldownUntilMs: Long = 0L
+
+    fun isInWriteCooldown(): Boolean = System.currentTimeMillis() < writeCooldownUntilMs
+
+    fun markWriteCooldown(durationMs: Long = 90_000L) {
+        writeCooldownUntilMs = System.currentTimeMillis() + durationMs
+    }
+
+    private fun cooldownException(): FirebaseFirestoreException =
+        FirebaseFirestoreException(
+            "Server sedang sibuk sementara.",
+            FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
+        )
+
     fun isQuotaExceededError(error: Throwable?): Boolean {
         if (error == null) return false
         return generateSequence(error) { it.cause }.any { cause ->
@@ -113,7 +128,8 @@ class BaristamaRepository(
     fun friendlyErrorMessage(error: Throwable?, fallback: String): String {
         if (error == null) return fallback
         if (isQuotaExceededError(error)) {
-            return "Kuota tulis harian server Firestore penuh sementara. Perubahan disimpan di perangkat ini dan akan disinkronkan setelah kuota reset harian (15:00 WIB)."
+            markWriteCooldown()
+            return "Server sedang sibuk. Perubahan tersimpan di perangkat."
         }
         val firestoreErr = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -501,6 +517,7 @@ class BaristamaRepository(
         fullName: String,
         online: Boolean
     ): Result<Unit> {
+        if (isInWriteCooldown()) return Result.success(Unit)
         val uid = hostUserId.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
         if (uid.isBlank()) return Result.success(Unit)
         val cleanMemberId = memberId.trim().take(128)
@@ -528,7 +545,10 @@ class BaristamaRepository(
                 when (e.code) {
                     FirebaseFirestoreException.Code.NOT_FOUND ->
                         docRef.set(presence.toWriteMap(uid)).await()
-                    FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED,
+                    FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED -> {
+                        markWriteCooldown()
+                        return Result.success(Unit)
+                    }
                     FirebaseFirestoreException.Code.PERMISSION_DENIED ->
                         return Result.success(Unit)
                     else -> throw e
@@ -538,7 +558,12 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (isQuotaExceededError(e)) Result.success(Unit) else Result.failure(e)
+            if (isQuotaExceededError(e)) {
+                markWriteCooldown()
+                Result.success(Unit)
+            } else {
+                Result.failure(e)
+            }
         }
     }
 
@@ -562,6 +587,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
@@ -572,10 +598,9 @@ class BaristamaRepository(
         installedVersionCode: Int,
         installedVersionName: String
     ): Result<Unit> {
-        if (uid.isBlank()) return Result.success(Unit)
+        if (uid.isBlank() || isInWriteCooldown()) return Result.success(Unit)
         val currentUid = auth.currentUser?.uid ?: return Result.success(Unit)
         if (currentUid != uid) return Result.success(Unit)
-        val path = "users/$uid/appConfig/main"
         return try {
             val ref = userDoc(uid).collection("appConfig").document("main")
             val snap = withTimeout(6_000L) { ref.get(Source.SERVER).await() }
@@ -604,7 +629,12 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            if (isQuotaExceededError(e)) {
+                markWriteCooldown()
+                Result.success(Unit)
+            } else {
+                Result.failure(e)
+            }
         }
     }
 
@@ -803,6 +833,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
@@ -824,6 +855,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
@@ -841,6 +873,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
@@ -929,6 +962,7 @@ class BaristamaRepository(
     }
 
     suspend fun syncAllMemberLoginsForUser(uid: String): Result<Int> {
+        if (isInWriteCooldown()) return Result.failure(cooldownException())
         return try {
             val staffDocs = runCatching {
                 withTimeout(10_000L) { userDoc(uid).collection("staffAccounts").get(Source.SERVER).await() }
@@ -1357,6 +1391,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/staffAccounts")
             Result.failure(e)
         }
@@ -1410,6 +1445,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/staffAccounts/$id")
             Result.failure(e)
         }
@@ -1608,6 +1644,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/members")
             Result.failure(e)
         }
@@ -1717,6 +1754,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/members/$cleanId")
             Result.failure(e)
         }
@@ -1787,6 +1825,7 @@ class BaristamaRepository(
      * no longer exists on the server so deleted students don't clutter Presensi or block PIN usernames.
      */
     suspend fun purgeOrphanedStudentRecords(): Result<Int> {
+        if (isInWriteCooldown()) return Result.success(0)
         return try {
             val uid = requireUserId()
             // Strictly require Source.SERVER for members so we never purge based on an incomplete offline cache
@@ -1892,7 +1931,12 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            if (isQuotaExceededError(e)) {
+                markWriteCooldown()
+                Result.success(0)
+            } else {
+                Result.failure(e)
+            }
         }
     }
 
@@ -2358,7 +2402,7 @@ class BaristamaRepository(
         return File(dir, "${materialId}.meta")
     }
 
-    private fun cachePdfLocally(material: LearningMaterial, bytes: ByteArray) {
+    internal fun cachePdfLocally(material: LearningMaterial, bytes: ByteArray) {
         runCatching {
             val dataFile = localPdfCacheFile(material.id) ?: return
             val metaFile = localPdfMetaFile(material.id) ?: return
@@ -2582,6 +2626,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/learningMaterials/$id")
             Result.failure(e)
         }
@@ -2610,6 +2655,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.CREATE, docRef.path)
             Result.failure(e)
         }
@@ -3227,8 +3273,6 @@ class BaristamaRepository(
                     "quizAttempts",
                     "agendaEvents",
                     "assessments",
-                    "skuSkkItems",
-                    "skuSkkStatuses",
                     "achievements",
                     "galleryPhotos",
                     "announcements"
@@ -3478,8 +3522,9 @@ class BaristamaRepository(
                     lowerErr.contains("free daily write") ||
                     lowerErr.contains("resource_exhausted")
                 ) {
+                    markWriteCooldown()
                     throw FirebaseFirestoreException(
-                        "Kuota tulis harian server Firestore penuh sementara.",
+                        "Server sedang sibuk memproses permintaan.",
                         FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
                     )
                 }
@@ -3543,6 +3588,7 @@ class BaristamaRepository(
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/appUpdates"
         var createdUpdateRef: com.google.firebase.firestore.DocumentReference? = null
         try {
+            if (isInWriteCooldown()) return Result.failure(cooldownException())
             val uid = requireUserId()
             val rawChunkBytes = 450_000 // divisible by 3 -> 600,000 Base64 chars (< 650,000 rule limit & < 1 MiB doc limit)
             val actualSize = inspectInfo.stagedFile?.takeIf { it.exists() }?.length() ?: inspectInfo.fileSizeBytes
@@ -3626,9 +3672,11 @@ class BaristamaRepository(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        val isPermission = e is FirebaseFirestoreException &&
-                            e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
-                        if (isPermission || parentAttempt >= 2) throw e
+                        val nonRetryable = isQuotaExceededError(e) || (
+                            e is FirebaseFirestoreException &&
+                                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                            )
+                        if (nonRetryable || parentAttempt >= 2) throw e
                         parentAttempt++
                         delay(800L * parentAttempt)
                     }
