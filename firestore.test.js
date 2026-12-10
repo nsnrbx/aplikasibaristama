@@ -1339,7 +1339,10 @@ test("staffAccounts and memberLogins allow full Admin edit lifecycle (username, 
 });
 
 test("skuSkkItems, pdfChunks, and skuSkkStatuses support Admin table management and student read-only sync", async () => {
-  const aliceDb = authorizedAdminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "InsanBarjui@gmail.com",
+    email_verified: true,
+  }).firestore();
   const bobDb = unauthorizedUserContext().firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const created = new Date(Date.now() - 8000);

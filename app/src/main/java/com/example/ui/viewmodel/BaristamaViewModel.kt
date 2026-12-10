@@ -2167,7 +2167,8 @@ class BaristamaViewModel(
             return
         }
         val cleanCat = SkuSkkItem.normalizeCategory(item.category)
-        val resolvedId = item.id.trim().ifBlank {
+        val sanitizedExistingId = item.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+        val resolvedId = sanitizedExistingId.ifBlank {
             val prefix = when (cleanCat) {
                 "SKK" -> "skk"
                 "SKU Rakit" -> "sku_rakit"
@@ -2180,20 +2181,33 @@ class BaristamaViewModel(
             _isBusy.value = true
             var succeeded = false
             try {
+                val effectivePdfBytes = pdfBytes ?: if (
+                    !removeExistingPdf &&
+                    item.pdfFileName.isNotBlank() &&
+                    item.pdfData.isBlank() &&
+                    item.pdfChunkCount == 0L
+                ) {
+                    withContext(Dispatchers.IO) {
+                        portalCache.readSkuPdfBytes(item.localPdfPath)
+                            ?: repository.readCachedSkuPdfLocally(item.copy(id = resolvedId))
+                    }
+                } else {
+                    null
+                }
                 val optimistic = withContext(Dispatchers.IO) {
                     var pdfPath = item.localPdfPath
                     var pdfName = item.pdfFileName.trim().take(200)
                     var pageCount = item.pdfPageCount.coerceIn(0L, 5000L)
                     var pdfDataStr = item.pdfData
                     var pdfChunkCnt = item.pdfChunkCount
-                    if (pdfBytes != null) {
-                        pdfPath = portalCache.saveSkuPdfBytes(resolvedId, pdfBytes)
+                    if (effectivePdfBytes != null) {
+                        pdfPath = portalCache.saveSkuPdfBytes(resolvedId, effectivePdfBytes)
                         val tempForCache = item.copy(
                             id = resolvedId,
                             pdfFileName = pdfName,
                             pdfPageCount = pageCount
                         )
-                        repository.cacheSkuPdfLocally(tempForCache, pdfBytes)
+                        repository.cacheSkuPdfLocally(tempForCache, effectivePdfBytes)
                         pdfDataStr = ""
                         pdfChunkCnt = 1L
                     } else if (removeExistingPdf) {
@@ -2247,7 +2261,7 @@ class BaristamaViewModel(
 
                 repository.saveSkuSkkItemWithPdf(
                     item = itemForServer,
-                    pdfBytes = pdfBytes,
+                    pdfBytes = effectivePdfBytes,
                     removeExistingPdf = removeExistingPdf
                 ).onSuccess { savedItem ->
                     succeeded = true

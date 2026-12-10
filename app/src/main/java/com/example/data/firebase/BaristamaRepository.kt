@@ -138,8 +138,14 @@ class BaristamaRepository(
             .firstOrNull { it !is CancellationException }
             ?: error
         return when {
-            firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-                "Izin akses ditolak server. Pastikan login sebagai Admin insanbarjui@gmail.com."
+            firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                val signedEmail = auth.currentUser?.email.orEmpty()
+                if (isAllowedAdminEmail(signedEmail)) {
+                    "Server menolak perubahan data SKU/SKK. Coba simpan ulang atau perbarui sesi Admin ($signedEmail)."
+                } else {
+                    "Izin akses ditolak server. Pastikan login sebagai Admin $ALLOWED_ADMIN_EMAIL."
+                }
+            }
             firestoreErr?.code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
                 "Sesi login Admin berakhir. Silakan login ulang dengan Google."
             root is TimeoutCancellationException ||
@@ -2825,8 +2831,9 @@ class BaristamaRepository(
             val uid = requireUserId()
             val cleanCat = SkuSkkItem.normalizeCategory(item.category)
             val colRef = userDoc(uid).collection("skuSkkItems")
-            val isNew = item.id.isBlank()
-            val docRef = if (isNew) colRef.document() else colRef.document(item.id.trim())
+            val sanitizedId = item.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+            val isNew = sanitizedId.isBlank()
+            val docRef = if (isNew) colRef.document() else colRef.document(sanitizedId)
             path = docRef.path
 
             val prepared: Pair<SkuSkkItem, List<String>?> = withContext(Dispatchers.IO) {
@@ -2883,6 +2890,22 @@ class BaristamaRepository(
             val chunksToWrite = prepared.second
 
             withTimeout(45_000L) {
+                val existingServerSnap = if (isNew) {
+                    null
+                } else {
+                    try {
+                        docRef.get(Source.SERVER).await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        runCatching { docRef.get().await() }.getOrNull()
+                    }
+                }
+                val serverExists = existingServerSnap?.exists() == true
+                val canUpdateExisting = serverExists &&
+                    existingServerSnap?.getString("userId") == uid &&
+                    existingServerSnap?.getTimestamp("createdAt") != null
+
                 if (chunksToWrite != null) {
                     if (chunksToWrite.isNotEmpty()) {
                         coroutineScope {
@@ -2907,7 +2930,7 @@ class BaristamaRepository(
                         }
                     }
 
-                    if (!isNew) {
+                    if (serverExists) {
                         val existingChunks = runCatching { docRef.collection("pdfChunks").get().await() }.getOrNull()
                         if (existingChunks != null && !existingChunks.isEmpty) {
                             val staleRefs = existingChunks.documents.filter { doc ->
@@ -2923,7 +2946,10 @@ class BaristamaRepository(
                     }
                 }
 
-                if (isNew) {
+                if (isNew || !serverExists) {
+                    docRef.set(finalItem.toCreateMap(uid)).await()
+                } else if (!canUpdateExisting) {
+                    runCatching { docRef.delete().await() }
                     docRef.set(finalItem.toCreateMap(uid)).await()
                 } else {
                     val updatePayload = if (chunksToWrite == null) {
@@ -3060,10 +3086,11 @@ class BaristamaRepository(
             val uid = requireUserId()
             val prepared = itemsToInsert.map { raw ->
                 val cleanCat = SkuSkkItem.normalizeCategory(raw.category)
-                val docRef = if (raw.id.isBlank()) {
+                val sanitizedId = raw.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+                val docRef = if (sanitizedId.isBlank()) {
                     userDoc(uid).collection("skuSkkItems").document()
                 } else {
-                    userDoc(uid).collection("skuSkkItems").document(raw.id.trim())
+                    userDoc(uid).collection("skuSkkItems").document(sanitizedId)
                 }
                 docRef to raw.copy(
                     id = docRef.id,
@@ -3107,7 +3134,7 @@ class BaristamaRepository(
                 val newDocs = (0 until toAddCount).map { idx ->
                     val template = precomputedAddItems.getOrNull(idx)
                     val nextNo = template?.orderNo ?: (startNo + idx + 1L).coerceIn(1L, 500L)
-                    val templateId = template?.id?.trim().orEmpty()
+                    val templateId = template?.id?.trim()?.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")?.take(128).orEmpty()
                     val ref = if (templateId.isNotBlank()) {
                         userDoc(uid).collection("skuSkkItems").document(templateId)
                     } else {
