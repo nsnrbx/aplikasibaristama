@@ -2107,8 +2107,15 @@ class BaristamaViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val resolvedId = item.id.trim().ifBlank { "sku_${System.currentTimeMillis()}" }
-                val cleanCat = if (item.category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
+                val cleanCat = SkuSkkItem.normalizeCategory(item.category)
+                val resolvedId = item.id.trim().ifBlank {
+                    val prefix = when (cleanCat) {
+                        "SKK" -> "skk"
+                        "SKU Rakit" -> "sku_rakit"
+                        else -> "sku_ramu"
+                    }
+                    "${prefix}_${System.currentTimeMillis()}"
+                }
                 val finalItem = withContext(Dispatchers.IO) {
                     var pdfPath = item.localPdfPath
                     var pdfName = item.pdfFileName.trim().take(120)
@@ -2170,16 +2177,25 @@ class BaristamaViewModel(
         _feedbackMessage.value = "Baris poin SKU & SKK dihapus"
     }
 
-    fun adjustSkuSkkRowCount(targetCount: Int, category: String = "SKU") {
+    fun adjustSkuSkkRowCount(targetCount: Int, category: String = "SKU Ramu") {
         if (isMemberPinSession) return
         val safeTarget = targetCount.coerceIn(0, 100)
-        val cleanCat = if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
+        val cleanCat = SkuSkkItem.normalizeCategory(category)
         val allCurrent = _cachedSnapshot.value.skuSkkItems
-        val otherItems = allCurrent.filterNot { it.category.equals(cleanCat, ignoreCase = true) }
+        val matchesTarget: (SkuSkkItem) -> Boolean = { item ->
+            SkuSkkItem.normalizeCategory(item.category) == cleanCat
+        }
+        val otherItems = allCurrent.filterNot(matchesTarget)
         val currentSorted = allCurrent
-            .filter { it.category.equals(cleanCat, ignoreCase = true) }
+            .filter(matchesTarget)
+            .map { if (it.category != cleanCat) it.copy(category = cleanCat) else it }
             .sortedBy { it.orderNo }
         val resultForCategory = currentSorted.toMutableList()
+        val idPrefix = when (cleanCat) {
+            "SKK" -> "skk"
+            "SKU Rakit" -> "sku_rakit"
+            else -> "sku_ramu"
+        }
         if (safeTarget > currentSorted.size) {
             val startNo = (currentSorted.maxOfOrNull { it.orderNo } ?: 0L).coerceAtLeast(currentSorted.size.toLong())
             val toAdd = safeTarget - currentSorted.size
@@ -2188,7 +2204,7 @@ class BaristamaViewModel(
                 val nextNo = (startNo + offset).coerceIn(1L, 500L)
                 resultForCategory.add(
                     SkuSkkItem(
-                        id = "${cleanCat.lowercase()}_${baseTs}_$offset",
+                        id = "${idPrefix}_${baseTs}_$offset",
                         userId = currentUserId,
                         orderNo = nextNo,
                         pointTitle = "Poin $cleanCat No. $nextNo (ketuk untuk sunting)",
@@ -2213,19 +2229,22 @@ class BaristamaViewModel(
 
     fun seedDefaultSkuSkkRows(category: String = "") {
         if (isMemberPinSession) return
-        val cleanCat = when {
-            category.equals("SKU", ignoreCase = true) -> "SKU"
-            category.equals("SKK", ignoreCase = true) -> "SKK"
-            else -> ""
-        }
+        val cleanCat = if (category.isBlank()) "" else SkuSkkItem.normalizeCategory(category)
         val currentItems = _cachedSnapshot.value.skuSkkItems
         val baseTs = System.currentTimeMillis()
-        val skuDefaults = listOf(
-            SkuSkkItem(id = "sku_seed_${baseTs}_1", orderNo = 1, category = "SKU", pointTitle = "Taat menjalankan ibadah sesuai agama dan kepercayaannya", materialNote = "Materi doa harian & sikap toleransi"),
-            SkuSkkItem(id = "sku_seed_${baseTs}_2", orderNo = 2, category = "SKU", pointTitle = "Mengetahui serta mempraktikkan Tri Satya dan Dasa Darma", materialNote = "Hafalan dan pengamalan kode kehormatan"),
-            SkuSkkItem(id = "sku_seed_${baseTs}_3", orderNo = 3, category = "SKU", pointTitle = "Mampu melaksanakan baris-berbaris (PBB) dasar dengan benar", materialNote = "Aba-aba hadap, balik, dan jalan di tempat"),
-            SkuSkkItem(id = "sku_seed_${baseTs}_4", orderNo = 4, category = "SKU", pointTitle = "Mampu membuat simpul mati, hidup, anyam, pangkal, dan jangkar", materialNote = "Panduan tali-temali & pionering dasar"),
-            SkuSkkItem(id = "sku_seed_${baseTs}_5", orderNo = 5, category = "SKU", pointTitle = "Memahami arti lambang Gerakan Pramuka dan sejarah kepanduan", materialNote = "Filosofi Tunas Kelapa & Bapak Pandu")
+        val ramuDefaults = listOf(
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_1", orderNo = 1, category = "SKU Ramu", pointTitle = "Taat menjalankan ibadah sesuai agama dan kepercayaannya", materialNote = "Materi doa harian & sikap toleransi"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_2", orderNo = 2, category = "SKU Ramu", pointTitle = "Mengetahui serta mempraktikkan Tri Satya dan Dasa Darma", materialNote = "Hafalan dan pengamalan kode kehormatan"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_3", orderNo = 3, category = "SKU Ramu", pointTitle = "Mampu melaksanakan baris-berbaris (PBB) dasar dengan benar", materialNote = "Aba-aba hadap, balik, dan jalan di tempat"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_4", orderNo = 4, category = "SKU Ramu", pointTitle = "Mampu membuat simpul mati, hidup, anyam, pangkal, dan jangkar", materialNote = "Panduan tali-temali & pionering dasar"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_5", orderNo = 5, category = "SKU Ramu", pointTitle = "Memahami arti lambang Gerakan Pramuka dan sejarah kepanduan", materialNote = "Filosofi Tunas Kelapa & Bapak Pandu")
+        )
+        val rakitDefaults = listOf(
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_1", orderNo = 1, category = "SKU Rakit", pointTitle = "Mengikuti kegiatan keagamaan dan menjaga kerukunan antarumat", materialNote = "Praktik ibadah & toleransi bermasyarakat"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_2", orderNo = 2, category = "SKU Rakit", pointTitle = "Mampu menjelaskan sejarah bendera Merah Putih dan lagu Indonesia Raya", materialNote = "Wawasan kebangsaan & tata upacara"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_3", orderNo = 3, category = "SKU Rakit", pointTitle = "Mampu mengirim dan menerima isyarat Semaphore serta Morse dasar", materialNote = "Panduan sandi Semaphore & Morse"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_4", orderNo = 4, category = "SKU Rakit", pointTitle = "Mampu membuat ikatan palang, silang, dan canggah untuk pionering", materialNote = "Teknik ikatan & konstruksi tongkat"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_5", orderNo = 5, category = "SKU Rakit", pointTitle = "Mengetahui kompas, arah mata angin, serta penggunaan peta pita", materialNote = "Navigasi darat & penjelajahan regu")
         )
         val skkDefaults = listOf(
             SkuSkkItem(id = "skk_seed_${baseTs}_1", orderNo = 1, category = "SKK", pointTitle = "SKK Pertolongan Pertama Pada Kecelakaan (P3K) tingkat Purwa", materialNote = "Penanganan luka ringan & pembalutan"),
@@ -2233,9 +2252,10 @@ class BaristamaViewModel(
             SkuSkkItem(id = "skk_seed_${baseTs}_3", orderNo = 3, category = "SKK", pointTitle = "SKK Juru Kebun & Pelestarian Lingkungan Hidup", materialNote = "Menanam & merawat tanaman sekolah")
         )
         val toInsert = when (cleanCat) {
-            "SKU" -> if (currentItems.any { it.category.equals("SKU", ignoreCase = true) }) emptyList() else skuDefaults
-            "SKK" -> if (currentItems.any { it.category.equals("SKK", ignoreCase = true) }) emptyList() else skkDefaults
-            else -> if (currentItems.isEmpty()) skuDefaults + skkDefaults else emptyList()
+            "SKU Ramu" -> if (currentItems.any { SkuSkkItem.normalizeCategory(it.category) == "SKU Ramu" }) emptyList() else ramuDefaults
+            "SKU Rakit" -> if (currentItems.any { SkuSkkItem.normalizeCategory(it.category) == "SKU Rakit" }) emptyList() else rakitDefaults
+            "SKK" -> if (currentItems.any { SkuSkkItem.normalizeCategory(it.category) == "SKK" }) emptyList() else skkDefaults
+            else -> if (currentItems.isEmpty()) ramuDefaults + rakitDefaults + skkDefaults else emptyList()
         }
         if (toInsert.isEmpty()) {
             _feedbackMessage.value = "Tabel sudah memiliki daftar poin."

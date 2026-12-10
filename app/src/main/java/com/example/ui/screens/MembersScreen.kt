@@ -1192,168 +1192,171 @@ private fun MemberCardRow(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(
+                    start = 12.dp,
+                    end = if (canEdit) 2.dp else 12.dp,
+                    top = 12.dp,
+                    bottom = 10.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Top Info Row: Avatar + Student Name & Meta + Right-Side Action Icons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val avatarModel = remember(member.photoUri) { decodePhotoModel(member.photoUri) }
-                if (avatarModel != null) {
-                    AsyncImage(
-                        model = avatarModel,
-                        contentDescription = member.fullName,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (isPutra) primaryColor.copy(alpha = 0.14f) else ScoutGoldContainer),
-                        contentAlignment = Alignment.Center
+                // Top Info Row: Avatar + Student Full Name, NIA, Meta & Pills
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val avatarModel = remember(member.photoUri) { decodePhotoModel(member.photoUri) }
+                    if (avatarModel != null) {
+                        AsyncImage(
+                            model = avatarModel,
+                            contentDescription = member.fullName,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(if (isPutra) primaryColor.copy(alpha = 0.14f) else ScoutGoldContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = member.fullName.trim().take(2).uppercase(),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPutra) primaryColor else ScoutOnGoldContainer
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = member.fullName.trim().take(2).uppercase(),
-                            style = MaterialTheme.typography.titleSmall,
+                            text = member.fullName,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (isPutra) primaryColor else ScoutOnGoldContainer
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = member.fullName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        Text(
+                            text = "NIA ${member.nia}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = primaryColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                    Text(
-                        text = "NIA ${member.nia} • ${member.className} • ${member.regu}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                        Text(
+                            text = "${member.className} • ${member.regu}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                    @OptIn(ExperimentalLayoutApi::class)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(color = statusBg, shape = RoundedCornerShape(999.dp)) {
-                            Text(
-                                text = member.status,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = statusFg,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                        Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
-                            Text(
-                                text = member.roleInRegu,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = ScoutOnGoldContainer,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (linkedAccount != null) {
-                            Surface(color = primaryColor.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(color = statusBg, shape = RoundedCornerShape(999.dp)) {
                                 Text(
-                                    text = "@${linkedAccount.username}",
+                                    text = member.status,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = primaryColor,
+                                    color = statusFg,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
+                            Surface(color = ScoutGoldContainer, shape = RoundedCornerShape(6.dp)) {
+                                Text(
+                                    text = member.roleInRegu,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ScoutOnGoldContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (linkedAccount != null) {
+                                Surface(color = primaryColor.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        text = "@${linkedAccount.username}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryColor,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                if (canEdit) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (onGraduateToAlumni != null && !member.isAlumni) {
-                            IconButton(
-                                onClick = onGraduateToAlumni,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("member_graduate_${member.id}")
+                // Bottom Quick Buttons (Edit/Buat PIN & Kartu QR)
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isAdmin) {
+                        Surface(
+                            color = if (linkedAccount != null) StatusHadirContainer else primaryColor.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onManagePin)
+                                .testTag("member_pin_button_${member.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.School,
-                                    contentDescription = "Luluskan ke Alumni",
-                                    tint = ScoutOnGoldContainer,
-                                    modifier = Modifier.size(20.dp)
+                                    imageVector = Icons.Rounded.Key,
+                                    contentDescription = "Edit atau Kelola Akun PIN",
+                                    tint = if (linkedAccount != null) StatusHadir else primaryColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (linkedAccount != null) "Edit PIN" else "Buat PIN",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (linkedAccount != null) StatusHadir else primaryColor
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = onEdit,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("member_edit_${member.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit Anggota",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("member_delete_${member.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Hapus Anggota",
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
                     }
-                }
-            }
 
-            // Bottom Quick Buttons (Edit/Buat PIN & Kartu QR)
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isAdmin) {
                     Surface(
-                        color = if (linkedAccount != null) StatusHadirContainer else primaryColor.copy(alpha = 0.12f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onManagePin)
-                            .testTag("member_pin_button_${member.id}")
+                            .clickable(onClick = onOpenCard)
+                            .testTag("member_card_button_${member.id}")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -1361,46 +1364,72 @@ private fun MemberCardRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Key,
-                                contentDescription = "Edit atau Kelola Akun PIN",
-                                tint = if (linkedAccount != null) StatusHadir else primaryColor,
+                                imageVector = Icons.Rounded.QrCode2,
+                                contentDescription = "Kartu Digital & QR",
+                                tint = primaryColor,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (linkedAccount != null) "Edit PIN" else "Buat PIN",
+                                text = "Kartu QR",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (linkedAccount != null) StatusHadir else primaryColor
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 }
+            }
 
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(10.dp),
+            if (canEdit) {
+                Spacer(Modifier.width(4.dp))
+                Box(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenCard)
-                        .testTag("member_card_button_${member.id}")
+                        .width(0.5.dp)
+                        .height(108.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    if (onGraduateToAlumni != null && !member.isAlumni) {
+                        IconButton(
+                            onClick = onGraduateToAlumni,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("member_graduate_${member.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.School,
+                                contentDescription = "Luluskan ke Alumni",
+                                tint = ScoutOnGoldContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("member_edit_${member.id}")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.QrCode2,
-                            contentDescription = "Kartu Digital & QR",
-                            tint = primaryColor,
-                            modifier = Modifier.size(16.dp)
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit Anggota",
+                            modifier = Modifier.size(20.dp)
                         )
-                        Text(
-                            text = "Kartu QR",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("member_delete_${member.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Delete,
+                            contentDescription = "Hapus Anggota",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

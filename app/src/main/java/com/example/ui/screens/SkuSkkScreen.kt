@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -106,12 +108,18 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
             .sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() })
     }
 
-    var selectedCategory by rememberSaveable { mutableStateOf("") }
+    var selectedMainTab by rememberSaveable { mutableStateOf("") } // "" | "SKU" | "SKK"
+    var selectedSkuSubTab by rememberSaveable { mutableStateOf("") } // "" | "SKU Ramu" | "SKU Rakit"
+    val selectedCategory = when (selectedMainTab) {
+        "SKK" -> "SKK"
+        "SKU" -> selectedSkuSubTab
+        else -> ""
+    }
     val filteredItems = remember(allItems, selectedCategory) {
-        when (selectedCategory) {
-            "SKU" -> allItems.filter { it.category.equals("SKU", ignoreCase = true) }
-            "SKK" -> allItems.filter { it.category.equals("SKK", ignoreCase = true) }
-            else -> emptyList()
+        if (selectedCategory.isBlank()) {
+            emptyList()
+        } else {
+            allItems.filter { SkuSkkItem.normalizeCategory(it.category) == selectedCategory }
         }
     }
 
@@ -188,15 +196,15 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                     SectionHeader(
                         title = "Tabel Materi SKU & SKK",
                         subtitle = if (isManager) {
-                            "Pilih bilah SKU atau SKK untuk mengelola tabel poin, jumlah nomor, dan unggah PDF bahan ajar."
+                            "Pilih bilah SKU (SKU Ramu / SKU Rakit) atau SKK untuk mengelola tabel poin, jumlah nomor, dan unggah PDF bahan ajar."
                         } else {
-                            "Pilih bilah SKU atau SKK terlebih dahulu untuk mempelajari poin dan membaca bahan ajar PDF."
+                            "Pilih bilah SKU (SKU Ramu / SKU Rakit) atau SKK terlebih dahulu untuk mempelajari poin dan membaca bahan ajar PDF."
                         }
                     )
                 }
             }
 
-            // 2-Tab Selector: SKU | SKK (Default empty)
+            // Primary 2-Tab Selector: SKU | SKK (Default empty)
             item {
                 FadeInBlock(delayMillis = 30) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -205,14 +213,14 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf("SKU", "SKK").forEach { cat ->
-                                val isSelected = selectedCategory == cat
+                            listOf("SKU", "SKK").forEach { mainTab ->
+                                val isSelected = selectedMainTab == mainTab
                                 FilterChip(
                                     selected = isSelected,
-                                    onClick = { selectedCategory = cat },
+                                    onClick = { selectedMainTab = mainTab },
                                     label = {
                                         Text(
-                                            text = cat,
+                                            text = mainTab,
                                             fontWeight = FontWeight.Bold,
                                             textAlign = TextAlign.Center,
                                             modifier = Modifier.fillMaxWidth()
@@ -224,10 +232,65 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
-                                        .testTag("sku_skk_filter_${cat.lowercase()}")
+                                        .testTag("sku_skk_main_filter_${mainTab.lowercase()}")
                                 )
                             }
                         }
+
+                        // Sub-tabs under SKU: SKU Ramu | SKU Rakit
+                        if (selectedMainTab == "SKU") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf("SKU Ramu", "SKU Rakit").forEach { subTab ->
+                                    val isSelected = selectedSkuSubTab == subTab
+                                    Surface(
+                                        onClick = { selectedSkuSubTab = subTab },
+                                        color = if (isSelected) primaryColor else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isSelected) primaryColor else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("sku_skk_filter_${subTab.lowercase().replace(' ', '_')}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                            }
+                                            Text(
+                                                text = subTab,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         if (isManager && selectedCategory.isNotBlank()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -269,13 +332,23 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                 }
             }
 
-            if (selectedCategory.isBlank()) {
+            if (selectedMainTab.isBlank()) {
                 item {
                     FadeInBlock {
                         EmptyStatePanel(
                             icon = Icons.Rounded.Checklist,
                             title = "Pilih Kategori SKU atau SKK",
                             subtitle = "Silakan pilih salah satu bilah (SKU atau SKK) di atas terlebih dahulu untuk membuka tabel materi dan bahan ajar PDF."
+                        )
+                    }
+                }
+            } else if (selectedMainTab == "SKU" && selectedSkuSubTab.isBlank()) {
+                item {
+                    FadeInBlock {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.Checklist,
+                            title = "Pilih SKU Ramu atau SKU Rakit",
+                            subtitle = "Silakan pilih bilah SKU Ramu atau SKU Rakit di atas untuk membuka tabel poin SKU dan bahan ajar PDF."
                         )
                     }
                 }
@@ -333,7 +406,7 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                 modifier = Modifier.width(38.dp)
                             )
                             Text(
-                                text = "POIN $selectedCategory",
+                                text = "POIN ${selectedCategory.uppercase()}",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -423,22 +496,23 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    val displayCategory = SkuSkkItem.normalizeCategory(item.category)
                                     Surface(
-                                        color = if (item.category.equals("SKK", ignoreCase = true)) {
-                                            ScoutGoldContainer
-                                        } else {
-                                            primaryColor.copy(alpha = 0.12f)
+                                        color = when (displayCategory) {
+                                            "SKK" -> ScoutGoldContainer
+                                            "SKU Rakit" -> MaterialTheme.colorScheme.secondaryContainer
+                                            else -> primaryColor.copy(alpha = 0.12f)
                                         },
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
                                         Text(
-                                            text = item.category.ifBlank { "SKU" },
+                                            text = displayCategory,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (item.category.equals("SKK", ignoreCase = true)) {
-                                                ScoutOnGoldContainer
-                                            } else {
-                                                primaryColor
+                                            color = when (displayCategory) {
+                                                "SKK" -> ScoutOnGoldContainer
+                                                "SKU Rakit" -> MaterialTheme.colorScheme.onSecondaryContainer
+                                                else -> primaryColor
                                             },
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
@@ -631,7 +705,13 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
             onDismiss = { showAdjustCountDialog = false },
             onApply = { targetCount, cat ->
                 viewModel.adjustSkuSkkRowCount(targetCount = targetCount, category = cat)
-                selectedCategory = cat
+                val normalized = SkuSkkItem.normalizeCategory(cat)
+                if (normalized == "SKK") {
+                    selectedMainTab = "SKK"
+                } else {
+                    selectedMainTab = "SKU"
+                    selectedSkuSubTab = normalized
+                }
                 showAdjustCountDialog = false
             }
         )
@@ -666,7 +746,7 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
     detailViewItem?.let { item ->
         AlertDialog(
             onDismissRequest = { detailViewItem = null },
-            title = { Text("${item.category.ifBlank { "SKU" }} • No. ${item.orderNo}") },
+            title = { Text("${SkuSkkItem.normalizeCategory(item.category)} • No. ${item.orderNo}") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -720,7 +800,7 @@ fun SkuSkkScreen(viewModel: BaristamaViewModel) {
 
     viewingPdfItem?.let { pdfItem ->
         PdfReaderModalDialog(
-            title = "${pdfItem.category.ifBlank { "SKU" }} No. ${pdfItem.orderNo} — ${pdfItem.pointTitle}",
+            title = "${SkuSkkItem.normalizeCategory(pdfItem.category)} No. ${pdfItem.orderNo} — ${pdfItem.pointTitle}",
             fileName = pdfItem.pdfFileName.ifBlank { "bahan_ajar_sku.pdf" },
             cacheKey = "sku_${pdfItem.id}_${pdfItem.pdfFileName}",
             onLoadBytes = { viewModel.loadSkuPdfBytes(pdfItem) },
@@ -810,8 +890,13 @@ private fun AdjustRowCountDialog(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("SKU", "SKK").forEach { cat ->
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SkuSkkItem.CATEGORY_TABS.forEach { cat ->
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
@@ -858,7 +943,7 @@ private fun SkuSkkItemFormDialog(
 
     var orderText by remember(initial.id, initial.orderNo) { mutableStateOf(initial.orderNo.coerceAtLeast(1L).toString()) }
     var category by remember(initial.id, initial.category) {
-        mutableStateOf(if (initial.category.equals("SKK", ignoreCase = true)) "SKK" else "SKU")
+        mutableStateOf(SkuSkkItem.normalizeCategory(initial.category))
     }
     var titleText by remember(initial.id, initial.pointTitle) { mutableStateOf(initial.pointTitle) }
     var materialNote by remember(initial.id, initial.materialNote) { mutableStateOf(initial.materialNote) }
@@ -906,35 +991,31 @@ private fun SkuSkkItemFormDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
+                OutlinedTextField(
+                    value = orderText,
+                    onValueChange = { raw -> orderText = raw.filter { it.isDigit() }.take(3) },
+                    label = { Text("Nomor Urut") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sku_skk_form_order_input")
+                )
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedTextField(
-                        value = orderText,
-                        onValueChange = { raw -> orderText = raw.filter { it.isDigit() }.take(3) },
-                        label = { Text("No") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .width(88.dp)
-                            .testTag("sku_skk_form_order_input")
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf("SKU", "SKK").forEach { cat ->
-                            FilterChip(
-                                selected = category == cat,
-                                onClick = { category = cat },
-                                label = { Text(cat) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("sku_skk_form_cat_${cat.lowercase()}")
-                            )
-                        }
+                    SkuSkkItem.CATEGORY_TABS.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("sku_skk_form_cat_${cat.lowercase().replace(' ', '_')}")
+                        )
                     }
                 }
                 OutlinedTextField(

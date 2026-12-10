@@ -663,7 +663,7 @@ data class SkuSkkItem(
     val userId: String = "",
     val orderNo: Long = 1L,
     val pointTitle: String = "",
-    val category: String = "SKU",
+    val category: String = "SKU Ramu",
     val materialNote: String = "",
     val pdfFileName: String = "",
     val pdfPageCount: Long = 0L,
@@ -677,7 +677,7 @@ data class SkuSkkItem(
         "userId" to uid,
         "orderNo" to orderNo.coerceIn(1L, 500L),
         "pointTitle" to pointTitle.trim().take(500),
-        "category" to if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU",
+        "category" to normalizeCategory(category),
         "materialNote" to materialNote.trim().take(500),
         "pdfFileName" to pdfFileName.trim().take(120),
         "pdfPageCount" to pdfPageCount.coerceAtLeast(0L),
@@ -688,12 +688,22 @@ data class SkuSkkItem(
     fun toUpdateMap(): Map<String, Any> = mapOf(
         "orderNo" to orderNo.coerceIn(1L, 500L),
         "pointTitle" to pointTitle.trim().take(500),
-        "category" to if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU",
+        "category" to normalizeCategory(category),
         "materialNote" to materialNote.trim().take(500),
         "pdfFileName" to pdfFileName.trim().take(120),
         "pdfPageCount" to pdfPageCount.coerceAtLeast(0L),
         "updatedAt" to FieldValue.serverTimestamp()
     )
+
+    companion object {
+        val CATEGORY_TABS = listOf("SKU Ramu", "SKU Rakit", "SKK")
+
+        fun normalizeCategory(raw: String): String = when {
+            raw.equals("SKK", ignoreCase = true) -> "SKK"
+            raw.equals("SKU Rakit", ignoreCase = true) || raw.equals("Rakit", ignoreCase = true) -> "SKU Rakit"
+            else -> "SKU Ramu"
+        }
+    }
 }
 
 @Keep
