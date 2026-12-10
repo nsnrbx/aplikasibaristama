@@ -319,13 +319,18 @@
     },
     "SkuSkkItem": {
       "title": "SkuSkkItem",
-      "description": "SKU & SKK table row item configured by Admin",
+      "description": "SKU & SKK table row item with optional PDF learning material configured by Admin",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "orderNo": { "type": "integer" },
         "pointTitle": { "type": "string" },
-        "category": { "type": "string", "enum": ["SKU", "SKK"] },
+        "category": { "type": "string", "enum": ["SKU", "SKU Ramu", "SKU Rakit", "SKK"] },
+        "materialNote": { "type": "string" },
+        "pdfFileName": { "type": "string" },
+        "pdfPageCount": { "type": "integer" },
+        "pdfData": { "type": "string" },
+        "pdfChunkCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

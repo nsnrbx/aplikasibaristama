@@ -339,7 +339,12 @@ service cloud.firestore {
       return data.userId == userId &&
              data.orderNo is int && data.orderNo >= 1 && data.orderNo <= 500 &&
              isReqStr(data, 'pointTitle', 1, 500) &&
-             (!('category' in data) || (data.category in ['SKU', 'SKK'])) &&
+             (!('category' in data) || (data.category in ['SKU', 'SKU Ramu', 'SKU Rakit', 'SKK'])) &&
+             isOptStr(data, 'materialNote', 500) &&
+             isOptStr(data, 'pdfFileName', 260) &&
+             (!('pdfPageCount' in data) || (data.pdfPageCount is int && data.pdfPageCount >= 0 && data.pdfPageCount <= 5000)) &&
+             isOptStr(data, 'pdfData', 760000) &&
+             (!('pdfChunkCount' in data) || (data.pdfChunkCount is int && data.pdfChunkCount >= 0 && data.pdfChunkCount <= 50)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -669,13 +674,27 @@ service cloud.firestore {
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
         allow create: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin()) &&
                          incoming().keys().hasAll(['userId', 'orderNo', 'pointTitle', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'orderNo', 'pointTitle', 'category', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'orderNo', 'pointTitle', 'category', 'materialNote', 'pdfFileName', 'pdfPageCount', 'pdfData', 'pdfChunkCount', 'createdAt', 'updatedAt']) &&
                          isValidSkuSkkItem(incoming(), userId);
         allow update: if isValidId(userId) && isValidId(itemId) && isValidSkuSkkItem(incoming(), userId) && (isOwner(userId) || isAdmin()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'pointTitle', 'category', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'pointTitle', 'category', 'materialNote', 'pdfFileName', 'pdfPageCount', 'pdfData', 'pdfChunkCount', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+
+        match /pdfChunks/{chunkId} {
+          allow get: if isValidId(userId) && isValidId(itemId) && isValidId(chunkId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+          allow list: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin() || workspaceExists(userId));
+          allow create, update: if isValidId(userId) && isValidId(itemId) && isValidId(chunkId) && (isOwner(userId) || isAdmin()) &&
+                                  incoming().keys().hasAll(['userId', 'itemId', 'chunkIndex', 'chunkData', 'createdAt']) &&
+                                  incoming().keys().hasOnly(['userId', 'itemId', 'chunkIndex', 'chunkData', 'createdAt']) &&
+                                  incoming().userId == userId &&
+                                  incoming().itemId == itemId &&
+                                  incoming().chunkIndex is int && incoming().chunkIndex >= 0 && incoming().chunkIndex <= 50 &&
+                                  isReqStr(incoming(), 'chunkData', 1, 500000) &&
+                                  isValidTimestamp(incoming().createdAt);
+          allow delete: if isValidId(userId) && isValidId(itemId) && isValidId(chunkId) && (isOwner(userId) || isAdmin());
+        }
       }
 
       match /skuSkkStatuses/{statusId} {

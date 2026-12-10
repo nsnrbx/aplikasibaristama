@@ -667,33 +667,41 @@ data class SkuSkkItem(
     val materialNote: String = "",
     val pdfFileName: String = "",
     val pdfPageCount: Long = 0L,
+    val pdfData: String = "",
+    val pdfChunkCount: Long = 0L,
     val localPdfPath: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    val hasPdf: Boolean get() = pdfFileName.isNotBlank() && localPdfPath.isNotBlank()
+    val hasPdf: Boolean
+        get() = pdfFileName.isNotBlank() &&
+            (pdfData.isNotBlank() || pdfChunkCount > 0L || localPdfPath.isNotBlank())
 
-    fun toCreateMap(uid: String): Map<String, Any> = mapOf(
-        "userId" to uid,
-        "orderNo" to orderNo.coerceIn(1L, 500L),
-        "pointTitle" to pointTitle.trim().take(500),
-        "category" to normalizeCategory(category),
-        "materialNote" to materialNote.trim().take(500),
-        "pdfFileName" to pdfFileName.trim().take(120),
-        "pdfPageCount" to pdfPageCount.coerceAtLeast(0L),
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+    fun toCreateMap(uid: String): Map<String, Any> = buildMap {
+        put("userId", uid)
+        put("orderNo", orderNo.coerceIn(1L, 500L))
+        put("pointTitle", pointTitle.trim().take(500))
+        put("category", normalizeCategory(category))
+        put("materialNote", materialNote.trim().take(500))
+        put("pdfFileName", pdfFileName.trim().take(200))
+        put("pdfPageCount", pdfPageCount.coerceIn(0L, 5000L))
+        put("pdfData", pdfData)
+        put("pdfChunkCount", pdfChunkCount.coerceIn(0L, 50L))
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
 
-    fun toUpdateMap(): Map<String, Any> = mapOf(
-        "orderNo" to orderNo.coerceIn(1L, 500L),
-        "pointTitle" to pointTitle.trim().take(500),
-        "category" to normalizeCategory(category),
-        "materialNote" to materialNote.trim().take(500),
-        "pdfFileName" to pdfFileName.trim().take(120),
-        "pdfPageCount" to pdfPageCount.coerceAtLeast(0L),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+    fun toUpdateMap(): Map<String, Any> = buildMap {
+        put("orderNo", orderNo.coerceIn(1L, 500L))
+        put("pointTitle", pointTitle.trim().take(500))
+        put("category", normalizeCategory(category))
+        put("materialNote", materialNote.trim().take(500))
+        put("pdfFileName", pdfFileName.trim().take(200))
+        put("pdfPageCount", pdfPageCount.coerceIn(0L, 5000L))
+        put("pdfData", pdfData)
+        put("pdfChunkCount", pdfChunkCount.coerceIn(0L, 50L))
+        put("updatedAt", FieldValue.serverTimestamp())
+    }
 
     companion object {
         val CATEGORY_TABS = listOf("SKU Ramu", "SKU Rakit", "SKK")

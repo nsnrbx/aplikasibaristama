@@ -384,16 +384,27 @@ class BaristamaViewModel(
         else UiState.Success(applyOverrides(s.data, { it.id }, p.upsertedAssessments, p.deletedAssessmentIds))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), rawAssessmentsState.value)
 
-    // SKU & SKK: purely local editable table with PDF learning materials (zero Firestore reads/writes)
-    val skuSkkItemsState: StateFlow<UiState<List<SkuSkkItem>>> = _cachedSnapshot
-        .map<CachedPortalSnapshot, UiState<List<SkuSkkItem>>> { snap ->
-            UiState.Success(snap.skuSkkItems.sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() }))
+    // SKU & SKK: shared table with PDF learning materials (Firestore-synced, zero per-student statuses)
+    private val rawSkuSkkItemsState = repository.observeSkuSkkItems(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
+        tag = "SKU & SKK",
+        allowOnlineRead = currentUserId.isNotBlank(),
+        cacheSelector = { it.skuSkkItems },
+        onSync = { snap, list -> snap.copy(skuSkkItems = list) }
+    )
+    val skuSkkItemsState: StateFlow<UiState<List<SkuSkkItem>>> = combine(rawSkuSkkItemsState, _pendingOverrides) { s, p ->
+        if (s !is UiState.Success) {
+            s
+        } else {
+            val merged = applyOverrides(s.data, { it.id }, p.upsertedSkuItems, p.deletedSkuItemIds)
+            UiState.Success(merged.sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() }))
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = UiState.Success(_cachedSnapshot.value.skuSkkItems.sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() }))
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = UiState.Success(
+            _cachedSnapshot.value.skuSkkItems.sortedWith(compareBy<SkuSkkItem> { it.orderNo }.thenBy { it.pointTitle.lowercase() })
         )
+    )
 
     private val rawAchievementsState = repository.observeAchievements(currentUserId, allowStudentRead = isMemberPinSession).toSafeStateFlow(
         tag = "prestasi",
@@ -491,6 +502,8 @@ class BaristamaViewModel(
 
     init {
         if (currentUserId.isNotBlank() && initialPinAccount == null) {
+            val cachedSkuAtStartup = _cachedSnapshot.value.skuSkkItems
+                .filter { it.id.isNotBlank() && it.pointTitle.isNotBlank() }
             viewModelScope.launch {
                 val alreadySeeded = withContext(Dispatchers.IO) { portalCache.isWorkspaceSeeded(currentUserId) }
                 if (!alreadySeeded) {
@@ -512,6 +525,32 @@ class BaristamaViewModel(
                         installedVersionName = BuildConfig.VERSION_NAME
                     ).onSuccess {
                         withContext(Dispatchers.IO) { portalCache.markVersionSynced(currentUserId, BuildConfig.VERSION_CODE) }
+                    }
+                }
+                if (cachedSkuAtStartup.isNotEmpty()) {
+                    val serverIds = repository.fetchServerSkuSkkItemIds(currentUserId).getOrNull()
+                    if (serverIds != null && serverIds.isEmpty()) {
+                        val toMigrate = cachedSkuAtStartup.filter { it.id !in _pendingOverrides.value.deletedSkuItemIds }
+                        if (toMigrate.isNotEmpty()) {
+                            updatePendingOverrides { p ->
+                                p.copy(upsertedSkuItems = toMigrate.associateBy { it.id } + p.upsertedSkuItems)
+                            }
+                            toMigrate.forEach { localItem ->
+                                val pdfBytes = withContext(Dispatchers.IO) {
+                                    portalCache.readSkuPdfBytes(localItem.localPdfPath)
+                                        ?: repository.readCachedSkuPdfLocally(localItem)
+                                }
+                                repository.saveSkuSkkItemWithPdf(
+                                    item = localItem,
+                                    pdfBytes = pdfBytes,
+                                    removeExistingPdf = false
+                                ).onSuccess { saved ->
+                                    updatePendingOverrides { p ->
+                                        p.copy(upsertedSkuItems = p.upsertedSkuItems - localItem.id - saved.id)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -805,6 +844,24 @@ class BaristamaViewModel(
         pending.deletedSessionIds.forEach { sessionId ->
             if (repository.deleteAttendanceSession(sessionId).isSuccess) {
                 updatePendingOverrides { p -> p.copy(deletedSessionIds = p.deletedSessionIds - sessionId) }
+            }
+        }
+        pending.upsertedSkuItems.forEach { (key, item) ->
+            val pdfBytes = withContext(Dispatchers.IO) {
+                portalCache.readSkuPdfBytes(item.localPdfPath)
+                    ?: repository.readCachedSkuPdfLocally(item)
+            }
+            repository.saveSkuSkkItemWithPdf(
+                item = item.copy(id = key),
+                pdfBytes = pdfBytes,
+                removeExistingPdf = false
+            ).onSuccess { saved ->
+                updatePendingOverrides { p -> p.copy(upsertedSkuItems = p.upsertedSkuItems - key - saved.id) }
+            }
+        }
+        pending.deletedSkuItemIds.forEach { id ->
+            if (repository.deleteSkuSkkItem(id).isSuccess) {
+                updatePendingOverrides { p -> p.copy(deletedSkuItemIds = p.deletedSkuItemIds - id) }
             }
         }
     }
@@ -2086,7 +2143,7 @@ class BaristamaViewModel(
         ) { repository.deleteAssessment(id) }
     }
 
-    // SKU & SKK (Local-only table with PDF materials — zero Firestore reads/writes)
+    // SKU & SKK (Firestore-synced shared table & PDF learning materials — no per-student statuses)
     fun saveSkuSkkItemWithPdf(
         item: SkuSkkItem,
         pdfBytes: ByteArray? = null,
@@ -2098,35 +2155,55 @@ class BaristamaViewModel(
             onComplete(false)
             return
         }
+        if (currentUserId.isBlank()) {
+            _feedbackMessage.value = "Perubahan hanya dapat disimpan oleh Admin/Pembina yang terhubung ke akun Google."
+            onComplete(false)
+            return
+        }
         val cleanTitle = item.pointTitle.trim().take(500)
         if (cleanTitle.isBlank()) {
             _feedbackMessage.value = "Isi poin SKU/SKK tidak boleh kosong."
             onComplete(false)
             return
         }
+        val cleanCat = SkuSkkItem.normalizeCategory(item.category)
+        val resolvedId = item.id.trim().ifBlank {
+            val prefix = when (cleanCat) {
+                "SKK" -> "skk"
+                "SKU Rakit" -> "sku_rakit"
+                else -> "sku_ramu"
+            }
+            "${prefix}_${System.currentTimeMillis()}"
+        }
+        val previousSnapshotItems = _cachedSnapshot.value.skuSkkItems
         viewModelScope.launch {
             _isBusy.value = true
+            var succeeded = false
             try {
-                val cleanCat = SkuSkkItem.normalizeCategory(item.category)
-                val resolvedId = item.id.trim().ifBlank {
-                    val prefix = when (cleanCat) {
-                        "SKK" -> "skk"
-                        "SKU Rakit" -> "sku_rakit"
-                        else -> "sku_ramu"
-                    }
-                    "${prefix}_${System.currentTimeMillis()}"
-                }
-                val finalItem = withContext(Dispatchers.IO) {
+                val optimistic = withContext(Dispatchers.IO) {
                     var pdfPath = item.localPdfPath
-                    var pdfName = item.pdfFileName.trim().take(120)
-                    var pageCount = item.pdfPageCount.coerceAtLeast(0L)
+                    var pdfName = item.pdfFileName.trim().take(200)
+                    var pageCount = item.pdfPageCount.coerceIn(0L, 5000L)
+                    var pdfDataStr = item.pdfData
+                    var pdfChunkCnt = item.pdfChunkCount
                     if (pdfBytes != null) {
                         pdfPath = portalCache.saveSkuPdfBytes(resolvedId, pdfBytes)
+                        val tempForCache = item.copy(
+                            id = resolvedId,
+                            pdfFileName = pdfName,
+                            pdfPageCount = pageCount
+                        )
+                        repository.cacheSkuPdfLocally(tempForCache, pdfBytes)
+                        pdfDataStr = ""
+                        pdfChunkCnt = 1L
                     } else if (removeExistingPdf) {
                         portalCache.deleteSkuPdf(item.localPdfPath)
+                        repository.deleteCachedSkuPdfLocally(item.copy(id = resolvedId))
                         pdfPath = ""
                         pdfName = ""
                         pageCount = 0L
+                        pdfDataStr = ""
+                        pdfChunkCnt = 0L
                     }
                     item.copy(
                         id = resolvedId,
@@ -2137,51 +2214,130 @@ class BaristamaViewModel(
                         materialNote = item.materialNote.trim().take(500),
                         pdfFileName = pdfName,
                         pdfPageCount = pageCount,
+                        pdfData = pdfDataStr,
+                        pdfChunkCount = pdfChunkCnt,
                         localPdfPath = pdfPath
                     )
                 }
+
+                updatePendingOverrides { p ->
+                    p.copy(
+                        upsertedSkuItems = p.upsertedSkuItems + (resolvedId to optimistic),
+                        deletedSkuItemIds = p.deletedSkuItemIds - resolvedId
+                    )
+                }
                 updatePortalSnapshot { snap ->
-                    val updated = snap.skuSkkItems.filterNot { it.id == finalItem.id || it.id.isBlank() } + finalItem
+                    val updated = snap.skuSkkItems.filterNot { it.id == resolvedId || it.id.isBlank() } + optimistic
                     snap.copy(skuSkkItems = updated.sortedBy { it.orderNo })
                 }
-                _feedbackMessage.value = if (item.id.isBlank()) {
-                    "Poin ${finalItem.category} No. ${finalItem.orderNo} ditambahkan!"
-                } else {
-                    "Poin ${finalItem.category} No. ${finalItem.orderNo} & bahan ajar diperbarui!"
+
+                val itemForServer = item.copy(
+                    id = resolvedId,
+                    userId = currentUserId,
+                    orderNo = item.orderNo.coerceIn(1L, 500L),
+                    pointTitle = cleanTitle,
+                    category = cleanCat,
+                    materialNote = item.materialNote.trim().take(500),
+                    pdfFileName = optimistic.pdfFileName,
+                    pdfPageCount = optimistic.pdfPageCount,
+                    pdfData = if (removeExistingPdf) "" else item.pdfData,
+                    pdfChunkCount = if (removeExistingPdf) 0L else item.pdfChunkCount,
+                    localPdfPath = optimistic.localPdfPath
+                )
+
+                repository.saveSkuSkkItemWithPdf(
+                    item = itemForServer,
+                    pdfBytes = pdfBytes,
+                    removeExistingPdf = removeExistingPdf
+                ).onSuccess { savedItem ->
+                    succeeded = true
+                    updatePendingOverrides { p ->
+                        p.copy(upsertedSkuItems = p.upsertedSkuItems - resolvedId - savedItem.id)
+                    }
+                    updatePortalSnapshot { snap ->
+                        val updated = snap.skuSkkItems.filterNot {
+                            it.id == resolvedId || it.id == savedItem.id || it.id.isBlank()
+                        } + savedItem
+                        snap.copy(skuSkkItems = updated.sortedBy { it.orderNo })
+                    }
+                    _feedbackMessage.value = if (pdfBytes != null) {
+                        "Poin ${savedItem.category} No. ${savedItem.orderNo} & PDF tersimpan!"
+                    } else if (item.id.isBlank()) {
+                        "Poin ${savedItem.category} No. ${savedItem.orderNo} ditambahkan!"
+                    } else {
+                        "Poin ${savedItem.category} No. ${savedItem.orderNo} diperbarui!"
+                    }
+                }.onFailure { err ->
+                    if (isLocalFallbackEligible(err) && pdfBytes == null) {
+                        succeeded = true
+                        _feedbackMessage.value = if (item.id.isBlank()) {
+                            "Poin ${optimistic.category} No. ${optimistic.orderNo} tersimpan (menunggu sinkron)."
+                        } else {
+                            "Poin ${optimistic.category} No. ${optimistic.orderNo} diperbarui."
+                        }
+                    } else {
+                        updatePendingOverrides { p ->
+                            p.copy(upsertedSkuItems = p.upsertedSkuItems - resolvedId)
+                        }
+                        updatePortalSnapshot { snap ->
+                            snap.copy(skuSkkItems = previousSnapshotItems)
+                        }
+                        _feedbackMessage.value = repository.friendlyErrorMessage(err, "Gagal menyimpan poin SKU & SKK ke server.")
+                    }
                 }
-                onComplete(true)
             } finally {
                 _isBusy.value = false
+                onComplete(succeeded)
             }
         }
     }
 
-    suspend fun loadSkuPdfBytes(item: SkuSkkItem): Result<ByteArray> = withContext(Dispatchers.IO) {
-        val bytes = portalCache.readSkuPdfBytes(item.localPdfPath)
-        if (bytes != null && bytes.isNotEmpty()) {
-            Result.success(bytes)
-        } else {
-            Result.failure(IllegalStateException("File PDF belum dilampirkan atau tidak ditemukan di perangkat."))
+    suspend fun loadSkuPdfBytes(item: SkuSkkItem): Result<ByteArray> {
+        val repoRes = repository.loadSkuPdfBytes(currentUserId, item)
+        if (repoRes.isSuccess) return repoRes
+        val localFallback = withContext(Dispatchers.IO) { portalCache.readSkuPdfBytes(item.localPdfPath) }
+        if (localFallback != null && localFallback.isNotEmpty()) {
+            return Result.success(localFallback)
         }
+        return repoRes
     }
 
     fun deleteSkuSkkItem(itemId: String) {
-        if (isMemberPinSession) return
-        val existing = _cachedSnapshot.value.skuSkkItems.firstOrNull { it.id == itemId }
-        if (existing != null && existing.localPdfPath.isNotBlank()) {
-            viewModelScope.launch(Dispatchers.IO) { portalCache.deleteSkuPdf(existing.localPdfPath) }
+        if (isMemberPinSession || currentUserId.isBlank()) return
+        val currentList = (skuSkkItemsState.value as? UiState.Success)?.data
+            ?: _cachedSnapshot.value.skuSkkItems
+        val existing = currentList.firstOrNull { it.id == itemId }
+        if (existing != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                portalCache.deleteSkuPdf(existing.localPdfPath)
+                repository.deleteCachedSkuPdfLocally(existing)
+            }
+        }
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedSkuItems = p.upsertedSkuItems - itemId,
+                deletedSkuItemIds = p.deletedSkuItemIds + itemId
+            )
         }
         updatePortalSnapshot { snap ->
             snap.copy(skuSkkItems = snap.skuSkkItems.filterNot { it.id == itemId })
         }
-        _feedbackMessage.value = "Baris poin SKU & SKK dihapus"
+        runMutation(
+            successMessage = "Baris poin SKU & SKK dihapus",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(deletedSkuItemIds = p.deletedSkuItemIds - itemId) }
+            }
+        ) {
+            repository.deleteSkuSkkItem(itemId)
+        }
     }
 
     fun adjustSkuSkkRowCount(targetCount: Int, category: String = "SKU Ramu") {
-        if (isMemberPinSession) return
+        if (isMemberPinSession || currentUserId.isBlank()) return
         val safeTarget = targetCount.coerceIn(0, 100)
         val cleanCat = SkuSkkItem.normalizeCategory(category)
-        val allCurrent = _cachedSnapshot.value.skuSkkItems
+        val allCurrent = (skuSkkItemsState.value as? UiState.Success)?.data
+            ?: _cachedSnapshot.value.skuSkkItems
         val matchesTarget: (SkuSkkItem) -> Boolean = { item ->
             SkuSkkItem.normalizeCategory(item.category) == cleanCat
         }
@@ -2196,60 +2352,91 @@ class BaristamaViewModel(
             "SKU Rakit" -> "sku_rakit"
             else -> "sku_ramu"
         }
+        val addedItems = mutableListOf<SkuSkkItem>()
+        val removedItems = mutableListOf<SkuSkkItem>()
         if (safeTarget > currentSorted.size) {
             val startNo = (currentSorted.maxOfOrNull { it.orderNo } ?: 0L).coerceAtLeast(currentSorted.size.toLong())
             val toAdd = safeTarget - currentSorted.size
             val baseTs = System.currentTimeMillis()
             for (offset in 1..toAdd) {
                 val nextNo = (startNo + offset).coerceIn(1L, 500L)
-                resultForCategory.add(
-                    SkuSkkItem(
-                        id = "${idPrefix}_${baseTs}_$offset",
-                        userId = currentUserId,
-                        orderNo = nextNo,
-                        pointTitle = "Poin $cleanCat No. $nextNo (ketuk untuk sunting)",
-                        category = cleanCat
-                    )
+                val newItem = SkuSkkItem(
+                    id = "${idPrefix}_${baseTs}_$offset",
+                    userId = currentUserId,
+                    orderNo = nextNo,
+                    pointTitle = "Poin $cleanCat No. $nextNo (ketuk untuk sunting)",
+                    category = cleanCat
                 )
+                addedItems += newItem
+                resultForCategory += newItem
             }
         } else if (safeTarget < currentSorted.size) {
-            val removed = currentSorted.drop(safeTarget)
+            removedItems += currentSorted.drop(safeTarget)
             viewModelScope.launch(Dispatchers.IO) {
-                removed.forEach { item ->
-                    if (item.localPdfPath.isNotBlank()) portalCache.deleteSkuPdf(item.localPdfPath)
+                removedItems.forEach { item ->
+                    portalCache.deleteSkuPdf(item.localPdfPath)
+                    repository.deleteCachedSkuPdfLocally(item)
                 }
             }
             resultForCategory.subList(safeTarget, resultForCategory.size).clear()
         }
+        if (addedItems.isEmpty() && removedItems.isEmpty()) {
+            _feedbackMessage.value = "Jumlah baris $cleanCat sudah ${resultForCategory.size} nomor."
+            return
+        }
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedSkuItems = (p.upsertedSkuItems - removedItems.map { it.id }.toSet()) + addedItems.associateBy { it.id },
+                deletedSkuItemIds = (p.deletedSkuItemIds - addedItems.map { it.id }.toSet()) + removedItems.map { it.id }
+            )
+        }
         updatePortalSnapshot { snap ->
             snap.copy(skuSkkItems = (otherItems + resultForCategory).sortedWith(compareBy<SkuSkkItem> { it.category }.thenBy { it.orderNo }))
         }
-        _feedbackMessage.value = "Jumlah baris $cleanCat disetel menjadi ${resultForCategory.size} nomor!"
+        runMutation(
+            successMessage = "Jumlah baris $cleanCat disetel menjadi ${resultForCategory.size} nomor!",
+            onCommitSuccess = {
+                updatePendingOverrides { p ->
+                    p.copy(
+                        upsertedSkuItems = p.upsertedSkuItems - addedItems.map { it.id }.toSet(),
+                        deletedSkuItemIds = p.deletedSkuItemIds - removedItems.map { it.id }.toSet()
+                    )
+                }
+            }
+        ) {
+            repository.adjustSkuSkkRowCount(
+                targetCount = safeTarget,
+                category = cleanCat,
+                currentItems = currentSorted,
+                precomputedAddItems = addedItems
+            )
+        }
     }
 
     fun seedDefaultSkuSkkRows(category: String = "") {
-        if (isMemberPinSession) return
+        if (isMemberPinSession || currentUserId.isBlank()) return
         val cleanCat = if (category.isBlank()) "" else SkuSkkItem.normalizeCategory(category)
-        val currentItems = _cachedSnapshot.value.skuSkkItems
+        val currentItems = (skuSkkItemsState.value as? UiState.Success)?.data
+            ?: _cachedSnapshot.value.skuSkkItems
         val baseTs = System.currentTimeMillis()
         val ramuDefaults = listOf(
-            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_1", orderNo = 1, category = "SKU Ramu", pointTitle = "Taat menjalankan ibadah sesuai agama dan kepercayaannya", materialNote = "Materi doa harian & sikap toleransi"),
-            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_2", orderNo = 2, category = "SKU Ramu", pointTitle = "Mengetahui serta mempraktikkan Tri Satya dan Dasa Darma", materialNote = "Hafalan dan pengamalan kode kehormatan"),
-            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_3", orderNo = 3, category = "SKU Ramu", pointTitle = "Mampu melaksanakan baris-berbaris (PBB) dasar dengan benar", materialNote = "Aba-aba hadap, balik, dan jalan di tempat"),
-            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_4", orderNo = 4, category = "SKU Ramu", pointTitle = "Mampu membuat simpul mati, hidup, anyam, pangkal, dan jangkar", materialNote = "Panduan tali-temali & pionering dasar"),
-            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_5", orderNo = 5, category = "SKU Ramu", pointTitle = "Memahami arti lambang Gerakan Pramuka dan sejarah kepanduan", materialNote = "Filosofi Tunas Kelapa & Bapak Pandu")
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_1", userId = currentUserId, orderNo = 1, category = "SKU Ramu", pointTitle = "Taat menjalankan ibadah sesuai agama dan kepercayaannya", materialNote = "Materi doa harian & sikap toleransi"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_2", userId = currentUserId, orderNo = 2, category = "SKU Ramu", pointTitle = "Mengetahui serta mempraktikkan Tri Satya dan Dasa Darma", materialNote = "Hafalan dan pengamalan kode kehormatan"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_3", userId = currentUserId, orderNo = 3, category = "SKU Ramu", pointTitle = "Mampu melaksanakan baris-berbaris (PBB) dasar dengan benar", materialNote = "Aba-aba hadap, balik, dan jalan di tempat"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_4", userId = currentUserId, orderNo = 4, category = "SKU Ramu", pointTitle = "Mampu membuat simpul mati, hidup, anyam, pangkal, dan jangkar", materialNote = "Panduan tali-temali & pionering dasar"),
+            SkuSkkItem(id = "sku_ramu_seed_${baseTs}_5", userId = currentUserId, orderNo = 5, category = "SKU Ramu", pointTitle = "Memahami arti lambang Gerakan Pramuka dan sejarah kepanduan", materialNote = "Filosofi Tunas Kelapa & Bapak Pandu")
         )
         val rakitDefaults = listOf(
-            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_1", orderNo = 1, category = "SKU Rakit", pointTitle = "Mengikuti kegiatan keagamaan dan menjaga kerukunan antarumat", materialNote = "Praktik ibadah & toleransi bermasyarakat"),
-            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_2", orderNo = 2, category = "SKU Rakit", pointTitle = "Mampu menjelaskan sejarah bendera Merah Putih dan lagu Indonesia Raya", materialNote = "Wawasan kebangsaan & tata upacara"),
-            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_3", orderNo = 3, category = "SKU Rakit", pointTitle = "Mampu mengirim dan menerima isyarat Semaphore serta Morse dasar", materialNote = "Panduan sandi Semaphore & Morse"),
-            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_4", orderNo = 4, category = "SKU Rakit", pointTitle = "Mampu membuat ikatan palang, silang, dan canggah untuk pionering", materialNote = "Teknik ikatan & konstruksi tongkat"),
-            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_5", orderNo = 5, category = "SKU Rakit", pointTitle = "Mengetahui kompas, arah mata angin, serta penggunaan peta pita", materialNote = "Navigasi darat & penjelajahan regu")
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_1", userId = currentUserId, orderNo = 1, category = "SKU Rakit", pointTitle = "Mengikuti kegiatan keagamaan dan menjaga kerukunan antarumat", materialNote = "Praktik ibadah & toleransi bermasyarakat"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_2", userId = currentUserId, orderNo = 2, category = "SKU Rakit", pointTitle = "Mampu menjelaskan sejarah bendera Merah Putih dan lagu Indonesia Raya", materialNote = "Wawasan kebangsaan & tata upacara"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_3", userId = currentUserId, orderNo = 3, category = "SKU Rakit", pointTitle = "Mampu mengirim dan menerima isyarat Semaphore serta Morse dasar", materialNote = "Panduan sandi Semaphore & Morse"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_4", userId = currentUserId, orderNo = 4, category = "SKU Rakit", pointTitle = "Mampu membuat ikatan palang, silang, dan canggah untuk pionering", materialNote = "Teknik ikatan & konstruksi tongkat"),
+            SkuSkkItem(id = "sku_rakit_seed_${baseTs}_5", userId = currentUserId, orderNo = 5, category = "SKU Rakit", pointTitle = "Mengetahui kompas, arah mata angin, serta penggunaan peta pita", materialNote = "Navigasi darat & penjelajahan regu")
         )
         val skkDefaults = listOf(
-            SkuSkkItem(id = "skk_seed_${baseTs}_1", orderNo = 1, category = "SKK", pointTitle = "SKK Pertolongan Pertama Pada Kecelakaan (P3K) tingkat Purwa", materialNote = "Penanganan luka ringan & pembalutan"),
-            SkuSkkItem(id = "skk_seed_${baseTs}_2", orderNo = 2, category = "SKK", pointTitle = "SKK Pengatur Rumah / Kerapian & Kemandirian Pribadi", materialNote = "Kebersihan lingkungan & tata ruang"),
-            SkuSkkItem(id = "skk_seed_${baseTs}_3", orderNo = 3, category = "SKK", pointTitle = "SKK Juru Kebun & Pelestarian Lingkungan Hidup", materialNote = "Menanam & merawat tanaman sekolah")
+            SkuSkkItem(id = "skk_seed_${baseTs}_1", userId = currentUserId, orderNo = 1, category = "SKK", pointTitle = "SKK Pertolongan Pertama Pada Kecelakaan (P3K) tingkat Purwa", materialNote = "Penanganan luka ringan & pembalutan"),
+            SkuSkkItem(id = "skk_seed_${baseTs}_2", userId = currentUserId, orderNo = 2, category = "SKK", pointTitle = "SKK Pengatur Rumah / Kerapian & Kemandirian Pribadi", materialNote = "Kebersihan lingkungan & tata ruang"),
+            SkuSkkItem(id = "skk_seed_${baseTs}_3", userId = currentUserId, orderNo = 3, category = "SKK", pointTitle = "SKK Juru Kebun & Pelestarian Lingkungan Hidup", materialNote = "Menanam & merawat tanaman sekolah")
         )
         val toInsert = when (cleanCat) {
             "SKU Ramu" -> if (currentItems.any { SkuSkkItem.normalizeCategory(it.category) == "SKU Ramu" }) emptyList() else ramuDefaults
@@ -2261,10 +2448,24 @@ class BaristamaViewModel(
             _feedbackMessage.value = "Tabel sudah memiliki daftar poin."
             return
         }
+        val insertIds = toInsert.map { it.id }.toSet()
+        updatePendingOverrides { p ->
+            p.copy(
+                upsertedSkuItems = p.upsertedSkuItems + toInsert.associateBy { it.id },
+                deletedSkuItemIds = p.deletedSkuItemIds - insertIds
+            )
+        }
         updatePortalSnapshot { snap ->
             snap.copy(skuSkkItems = currentItems + toInsert)
         }
-        _feedbackMessage.value = "${toInsert.size} contoh poin ${cleanCat.ifBlank { "SKU & SKK" }} berhasil dibuat!"
+        runMutation(
+            successMessage = "${toInsert.size} contoh poin ${cleanCat.ifBlank { "SKU & SKK" }} berhasil dibuat!",
+            onCommitSuccess = {
+                updatePendingOverrides { p -> p.copy(upsertedSkuItems = p.upsertedSkuItems - insertIds) }
+            }
+        ) {
+            repository.seedDefaultSkuSkkRows(toInsert)
+        }
     }
 
     fun saveAchievement(achievement: Achievement) {

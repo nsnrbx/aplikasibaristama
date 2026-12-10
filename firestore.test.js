@@ -1338,7 +1338,7 @@ test("staffAccounts and memberLogins allow full Admin edit lifecycle (username, 
   );
 });
 
-test("skuSkkItems and skuSkkStatuses support Admin table management and student read-only sync", async () => {
+test("skuSkkItems, pdfChunks, and skuSkkStatuses support Admin table management and student read-only sync", async () => {
   const aliceDb = authorizedAdminContext().firestore();
   const bobDb = unauthorizedUserContext().firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
@@ -1355,13 +1355,18 @@ test("skuSkkItems and skuSkkStatuses support Admin table management and student 
     });
   });
 
-  const itemRef = aliceDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_1");
+  const itemRef = aliceDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_ramu_1");
   await assertSucceeds(
     itemRef.set({
       userId: ALICE_UID,
       orderNo: 1,
       pointTitle: "Mampu melafalkan Dasa Darma Pramuka dengan lancar",
-      category: "SKU",
+      category: "SKU Ramu",
+      materialNote: "Hafalan 10 butir Dasa Darma",
+      pdfFileName: "dasa_darma.pdf",
+      pdfPageCount: 4,
+      pdfData: "JVBERi0xLjQK",
+      pdfChunkCount: 0,
       createdAt: created,
       updatedAt: created,
     })
@@ -1370,9 +1375,41 @@ test("skuSkkItems and skuSkkStatuses support Admin table management and student 
   await assertSucceeds(
     itemRef.update({
       orderNo: 2,
-      pointTitle: "Hafal Tri Satya dan Dasa Darma Pramuka",
-      category: "SKK",
+      pointTitle: "Mampu mengirim isyarat Semaphore & Morse dasar",
+      category: "SKU Rakit",
+      materialNote: "Panduan lengkap Semaphore",
+      pdfFileName: "semaphore_rakit.pdf",
+      pdfPageCount: 14,
+      pdfData: "",
+      pdfChunkCount: 1,
       updatedAt: updated,
+    })
+  );
+
+  await assertSucceeds(
+    itemRef.collection("pdfChunks").doc("0").set({
+      userId: ALICE_UID,
+      itemId: "sku_ramu_1",
+      chunkIndex: 0,
+      chunkData: "JVBERi0xLjQK",
+      createdAt: created,
+    })
+  );
+
+  const skkRef = aliceDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("skk_1");
+  await assertSucceeds(
+    skkRef.set({
+      userId: ALICE_UID,
+      orderNo: 1,
+      pointTitle: "SKK P3K tingkat Purwa",
+      category: "SKK",
+      materialNote: "Penanganan luka ringan",
+      pdfFileName: "",
+      pdfPageCount: 0,
+      pdfData: "",
+      pdfChunkCount: 0,
+      createdAt: created,
+      updatedAt: created,
     })
   );
 
@@ -1381,7 +1418,7 @@ test("skuSkkItems and skuSkkStatuses support Admin table management and student 
     statusRef.set({
       userId: ALICE_UID,
       memberId: "mem1",
-      itemId: "sku_1",
+      itemId: "sku_ramu_1",
       passed: true,
       evaluatorName: "Kak Pembina",
       createdAt: created,
@@ -1392,22 +1429,34 @@ test("skuSkkItems and skuSkkStatuses support Admin table management and student 
   await assertSucceeds(
     statusRef.update({
       memberId: "mem1",
-      itemId: "sku_1",
+      itemId: "sku_ramu_1",
       passed: false,
       evaluatorName: "Kak Pembina",
       updatedAt: updated,
     })
   );
 
-  // Student PIN session (workspaceExists) can read SKU/SKK rows & per-student statuses
+  // Student PIN session (workspaceExists) can read SKU/SKK rows, attached PDF chunks, and statuses
   await assertSucceeds(
     unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").get()
+  );
+  await assertSucceeds(
+    unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_ramu_1").collection("pdfChunks").get()
   );
   await assertSucceeds(
     unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkStatuses").get()
   );
 
-  // Students & unauthorized users cannot edit or delete SKU/SKK rows or statuses
+  // Students & unauthorized users cannot edit or delete SKU/SKK rows, PDF chunks, or statuses
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_ramu_1").update({
+      pointTitle: "Tampered",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_ramu_1").collection("pdfChunks").doc("0").delete()
+  );
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("skuSkkStatuses").doc("mem1_sku_1").update({
       passed: true,
@@ -1415,9 +1464,11 @@ test("skuSkkItems and skuSkkStatuses support Admin table management and student 
     })
   );
   await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_1").delete()
+    bobDb.collection("users").doc(ALICE_UID).collection("skuSkkItems").doc("sku_ramu_1").delete()
   );
 
+  await assertSucceeds(itemRef.collection("pdfChunks").doc("0").delete());
   await assertSucceeds(statusRef.delete());
   await assertSucceeds(itemRef.delete());
+  await assertSucceeds(skkRef.delete());
 });

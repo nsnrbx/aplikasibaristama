@@ -782,10 +782,12 @@ private fun JSONArray?.toSkuSkkItemList(): List<SkuSkkItem> {
             userId = o.optString("userId"),
             orderNo = o.optLong("orderNo", (i + 1).toLong()).coerceAtLeast(1L),
             pointTitle = o.optString("pointTitle"),
-            category = o.optString("category", "SKU").ifBlank { "SKU" },
+            category = SkuSkkItem.normalizeCategory(o.optString("category", "SKU Ramu")),
             materialNote = o.optString("materialNote"),
             pdfFileName = o.optString("pdfFileName"),
             pdfPageCount = o.optLong("pdfPageCount", 0L).coerceAtLeast(0L),
+            pdfData = o.optString("pdfData"),
+            pdfChunkCount = o.optLong("pdfChunkCount", 0L).coerceAtLeast(0L),
             localPdfPath = o.optString("localPdfPath")
         )
     }
@@ -932,6 +934,10 @@ private fun SkuSkkItem.toJson(): JSONObject = JSONObject().apply {
     put("materialNote", materialNote)
     put("pdfFileName", pdfFileName)
     put("pdfPageCount", pdfPageCount)
+    put("pdfChunkCount", pdfChunkCount)
+    if (pdfData.length <= 700_000) {
+        put("pdfData", pdfData)
+    }
     put("localPdfPath", localPdfPath)
 }
 

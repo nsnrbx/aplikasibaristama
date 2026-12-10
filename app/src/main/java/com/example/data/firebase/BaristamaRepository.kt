@@ -2741,94 +2741,290 @@ class BaristamaRepository(
 
     suspend fun deleteAssessment(id: String): Result<Unit> = deleteDoc("assessments", id)
 
-    // SKU & SKK
-    suspend fun saveSkuSkkItem(item: SkuSkkItem): Result<SkuSkkItem> {
-        require(item.pointTitle.trim().isNotEmpty()) { "Poin SKU/SKK tidak boleh kosong" }
+    // SKU & SKK (Shared table & PDF materials — no per-student statuses)
+    private fun localSkuPdfCacheFile(itemId: String): File? {
+        val ctx = appContext ?: return null
+        val safeId = itemId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        if (safeId.isBlank()) return null
+        val dir = File(ctx.filesDir, "baristama_sku_pdf_cache").apply { mkdirs() }
+        return File(dir, "$safeId.pdf")
+    }
+
+    private fun localSkuPdfMetaFile(itemId: String): File? {
+        val ctx = appContext ?: return null
+        val safeId = itemId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        if (safeId.isBlank()) return null
+        val dir = File(ctx.filesDir, "baristama_sku_pdf_cache").apply { mkdirs() }
+        return File(dir, "$safeId.meta")
+    }
+
+    internal fun cacheSkuPdfLocally(item: SkuSkkItem, bytes: ByteArray): String {
+        return runCatching {
+            val dataFile = localSkuPdfCacheFile(item.id) ?: return ""
+            val metaFile = localSkuPdfMetaFile(item.id) ?: return ""
+            dataFile.writeBytes(bytes)
+            metaFile.writeText("${item.pdfFileName}|${item.pdfPageCount}|${item.pdfChunkCount}|${bytes.size}")
+            dataFile.absolutePath
+        }.getOrDefault("")
+    }
+
+    internal fun readCachedSkuPdfLocally(item: SkuSkkItem): ByteArray? {
+        if (item.localPdfPath.isNotBlank()) {
+            val direct = runCatching {
+                val f = File(item.localPdfPath)
+                if (f.exists() && f.length() > 0L) f.readBytes() else null
+            }.getOrNull()
+            if (direct != null) return direct
+        }
+        return runCatching {
+            val dataFile = localSkuPdfCacheFile(item.id) ?: return null
+            val metaFile = localSkuPdfMetaFile(item.id) ?: return null
+            if (!dataFile.exists() || !metaFile.exists()) return null
+            val expectedPrefix = "${item.pdfFileName}|${item.pdfPageCount}|${item.pdfChunkCount}|"
+            if (!metaFile.readText().startsWith(expectedPrefix)) return null
+            dataFile.readBytes().takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    internal fun deleteCachedSkuPdfLocally(item: SkuSkkItem?) {
+        if (item == null) return
+        if (item.localPdfPath.isNotBlank()) {
+            runCatching { File(item.localPdfPath).delete() }
+        }
+        if (item.id.isNotBlank()) {
+            runCatching { localSkuPdfCacheFile(item.id)?.delete() }
+            runCatching { localSkuPdfMetaFile(item.id)?.delete() }
+        }
+    }
+
+    suspend fun fetchServerSkuSkkItemIds(uid: String): Result<Set<String>> {
+        if (uid.isBlank()) return Result.success(emptySet())
         return try {
-            val uid = requireUserId()
-            val cleanCat = if (item.category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
-            val cleanItem = item.copy(
-                userId = uid,
-                orderNo = item.orderNo.coerceIn(1L, 500L),
-                pointTitle = item.pointTitle.trim().take(500),
-                category = cleanCat
-            )
-            val idToken = getFirebaseIdToken(forceRefresh = false)
-            val projectId = getProjectId()
-            val databaseId = getDatabaseId()
-            if (cleanItem.id.isBlank()) {
-                val docRef = userDoc(uid).collection("skuSkkItems").document()
-                val created = cleanItem.copy(id = docRef.id)
-                if (idToken != null) {
-                    val fields = JSONObject().apply {
-                        put("userId", JSONObject().put("stringValue", uid))
-                        put("orderNo", JSONObject().put("integerValue", created.orderNo.toString()))
-                        put("pointTitle", JSONObject().put("stringValue", created.pointTitle))
-                        put("category", JSONObject().put("stringValue", created.category))
-                    }
-                    val writeObj = buildRestWriteObj(
-                        projectId = projectId,
-                        databaseId = databaseId,
-                        docRelativePath = docRef.path,
-                        fields = fields,
-                        serverTimestampFields = listOf("createdAt", "updatedAt")
-                    )
-                    commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(writeObj), idToken)
-                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
-                } else {
-                    withTimeout(12_000L) { docRef.set(created.toCreateMap(uid)).await() }
-                }
-                Result.success(created)
-            } else {
-                val docRef = userDoc(uid).collection("skuSkkItems").document(cleanItem.id)
-                if (idToken != null) {
-                    val fields = JSONObject().apply {
-                        put("orderNo", JSONObject().put("integerValue", cleanItem.orderNo.toString()))
-                        put("pointTitle", JSONObject().put("stringValue", cleanItem.pointTitle))
-                        put("category", JSONObject().put("stringValue", cleanItem.category))
-                    }
-                    val writeObj = buildRestWriteObj(
-                        projectId = projectId,
-                        databaseId = databaseId,
-                        docRelativePath = docRef.path,
-                        fields = fields,
-                        serverTimestampFields = listOf("updatedAt"),
-                        updateMaskFields = listOf("orderNo", "pointTitle", "category")
-                    )
-                    try {
-                        commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(writeObj), idToken)
-                    } catch (_: Exception) {
-                        val createFields = JSONObject().apply {
-                            put("userId", JSONObject().put("stringValue", uid))
-                            put("orderNo", JSONObject().put("integerValue", cleanItem.orderNo.toString()))
-                            put("pointTitle", JSONObject().put("stringValue", cleanItem.pointTitle))
-                            put("category", JSONObject().put("stringValue", cleanItem.category))
-                        }
-                        val createWrite = buildRestWriteObj(
-                            projectId = projectId,
-                            databaseId = databaseId,
-                            docRelativePath = docRef.path,
-                            fields = createFields,
-                            serverTimestampFields = listOf("createdAt", "updatedAt")
-                        )
-                        commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(createWrite), idToken)
-                    }
-                    runCatching { withTimeoutOrNull(2_000L) { docRef.get(Source.SERVER).await() } }
-                } else {
-                    withTimeout(12_000L) {
-                        try {
-                            docRef.update(cleanItem.toUpdateMap()).await()
-                        } catch (_: Exception) {
-                            docRef.set(cleanItem.toCreateMap(uid)).await()
-                        }
-                    }
-                }
-                Result.success(cleanItem)
+            val snap = withTimeout(8_000L) {
+                userDoc(uid).collection("skuSkkItems").get(Source.SERVER).await()
             }
+            Result.success(snap.documents.map { it.id }.toSet())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/skuSkkItems")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSkuSkkItem(item: SkuSkkItem): Result<SkuSkkItem> =
+        saveSkuSkkItemWithPdf(item, pdfBytes = null, removeExistingPdf = false)
+
+    suspend fun saveSkuSkkItemWithPdf(
+        item: SkuSkkItem,
+        pdfBytes: ByteArray?,
+        removeExistingPdf: Boolean = false
+    ): Result<SkuSkkItem> {
+        require(item.pointTitle.trim().isNotEmpty()) { "Poin SKU/SKK tidak boleh kosong" }
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/skuSkkItems"
+        return try {
+            val uid = requireUserId()
+            val cleanCat = SkuSkkItem.normalizeCategory(item.category)
+            val colRef = userDoc(uid).collection("skuSkkItems")
+            val isNew = item.id.isBlank()
+            val docRef = if (isNew) colRef.document() else colRef.document(item.id.trim())
+            path = docRef.path
+
+            val prepared: Pair<SkuSkkItem, List<String>?> = withContext(Dispatchers.IO) {
+                val baseItem = item.copy(
+                    id = docRef.id,
+                    userId = uid,
+                    orderNo = item.orderNo.coerceIn(1L, 500L),
+                    pointTitle = item.pointTitle.trim().take(500),
+                    category = cleanCat,
+                    materialNote = item.materialNote.trim().take(500)
+                )
+                if (pdfBytes != null) {
+                    val b64 = Base64.encodeToString(pdfBytes, Base64.NO_WRAP)
+                    if (b64.length <= 650_000) {
+                        val preparedItem = baseItem.copy(
+                            pdfFileName = item.pdfFileName.trim().take(200),
+                            pdfPageCount = item.pdfPageCount.coerceIn(0L, 5000L),
+                            pdfData = b64,
+                            pdfChunkCount = 0L
+                        )
+                        val savedPath = cacheSkuPdfLocally(preparedItem, pdfBytes)
+                        preparedItem.copy(localPdfPath = savedPath) to emptyList()
+                    } else {
+                        val chunkSize = 480_000
+                        val chunks = b64.chunked(chunkSize)
+                        require(chunks.size <= 50) { "Ukuran PDF terlalu besar (maksimal sekitar 16 MB)." }
+                        val preparedItem = baseItem.copy(
+                            pdfFileName = item.pdfFileName.trim().take(200),
+                            pdfPageCount = item.pdfPageCount.coerceIn(0L, 5000L),
+                            pdfData = "",
+                            pdfChunkCount = chunks.size.toLong()
+                        )
+                        val savedPath = cacheSkuPdfLocally(preparedItem, pdfBytes)
+                        preparedItem.copy(localPdfPath = savedPath) to chunks
+                    }
+                } else if (removeExistingPdf) {
+                    deleteCachedSkuPdfLocally(baseItem)
+                    baseItem.copy(
+                        pdfFileName = "",
+                        pdfPageCount = 0L,
+                        pdfData = "",
+                        pdfChunkCount = 0L,
+                        localPdfPath = ""
+                    ) to emptyList()
+                } else {
+                    baseItem.copy(
+                        pdfFileName = item.pdfFileName.trim().take(200),
+                        pdfPageCount = item.pdfPageCount.coerceIn(0L, 5000L)
+                    ) to null
+                }
+            }
+
+            val finalItem = prepared.first
+            val chunksToWrite = prepared.second
+
+            withTimeout(45_000L) {
+                if (chunksToWrite != null) {
+                    if (chunksToWrite.isNotEmpty()) {
+                        coroutineScope {
+                            chunksToWrite.chunked(6).forEachIndexed { groupIdx, group ->
+                                group.mapIndexed { offset, chunkStr ->
+                                    val index = groupIdx * 6 + offset
+                                    async {
+                                        val chunkPayload = mapOf(
+                                            "userId" to uid,
+                                            "itemId" to docRef.id,
+                                            "chunkIndex" to index,
+                                            "chunkData" to chunkStr,
+                                            "createdAt" to FieldValue.serverTimestamp()
+                                        )
+                                        docRef.collection("pdfChunks")
+                                            .document(index.toString())
+                                            .set(chunkPayload)
+                                            .await()
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                    }
+
+                    if (!isNew) {
+                        val existingChunks = runCatching { docRef.collection("pdfChunks").get().await() }.getOrNull()
+                        if (existingChunks != null && !existingChunks.isEmpty) {
+                            val staleRefs = existingChunks.documents.filter { doc ->
+                                val idx = (doc.getLong("chunkIndex") ?: doc.id.toLongOrNull() ?: -1L).toInt()
+                                chunksToWrite.isEmpty() || idx >= chunksToWrite.size || idx < 0
+                            }
+                            staleRefs.chunked(300).forEach { batchDocs ->
+                                val delBatch = db.batch()
+                                batchDocs.forEach { delBatch.delete(it.reference) }
+                                delBatch.commit().await()
+                            }
+                        }
+                    }
+                }
+
+                if (isNew) {
+                    docRef.set(finalItem.toCreateMap(uid)).await()
+                } else {
+                    val updatePayload = if (chunksToWrite == null) {
+                        mapOf(
+                            "orderNo" to finalItem.orderNo.coerceIn(1L, 500L),
+                            "pointTitle" to finalItem.pointTitle,
+                            "category" to finalItem.category,
+                            "materialNote" to finalItem.materialNote,
+                            "pdfFileName" to finalItem.pdfFileName,
+                            "pdfPageCount" to finalItem.pdfPageCount.coerceIn(0L, 5000L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    } else {
+                        finalItem.toUpdateMap()
+                    }
+                    try {
+                        docRef.update(updatePayload).await()
+                    } catch (e: FirebaseFirestoreException) {
+                        if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                            docRef.set(finalItem.toCreateMap(uid)).await()
+                        } else {
+                            throw e
+                        }
+                    }
+                }
+            }
+            Result.success(finalItem)
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Waktu unggah PDF habis. Periksa koneksi internet Anda dan coba lagi."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loadSkuPdfBytes(
+        hostUserId: String,
+        item: SkuSkkItem
+    ): Result<ByteArray> {
+        val uid = hostUserId.trim().ifBlank { auth.currentUser?.uid.orEmpty() }
+        return try {
+            if (item.pdfData.isNotBlank()) {
+                val decoded = withContext(Dispatchers.IO) {
+                    Base64.decode(item.pdfData, Base64.DEFAULT).also {
+                        cacheSkuPdfLocally(item, it)
+                    }
+                }
+                return Result.success(decoded)
+            }
+            val cachedLocal = withContext(Dispatchers.IO) { readCachedSkuPdfLocally(item) }
+            if (cachedLocal != null) {
+                return Result.success(cachedLocal)
+            }
+            if (uid.isBlank() || item.id.isBlank()) {
+                return Result.failure(IllegalStateException("Workspace belum terhubung untuk membaca PDF."))
+            }
+
+            val chunksRef = userDoc(uid).collection("skuSkkItems")
+                .document(item.id)
+                .collection("pdfChunks")
+            var chunksSnap = chunksRef.get().await()
+            if (chunksSnap.isEmpty) {
+                chunksSnap = runCatching { chunksRef.get(Source.SERVER).await() }.getOrDefault(chunksSnap)
+            }
+            if (!chunksSnap.isEmpty) {
+                val bytes = withContext(Dispatchers.IO) {
+                    val combinedB64 = chunksSnap.documents
+                        .sortedBy { it.getLong("chunkIndex") ?: it.id.toLongOrNull() ?: 0L }
+                        .joinToString("") { it.getString("chunkData").orEmpty() }
+                    require(combinedB64.isNotBlank()) { "Data PDF kosong." }
+                    Base64.decode(combinedB64, Base64.DEFAULT).also {
+                        cacheSkuPdfLocally(item, it)
+                    }
+                }
+                return Result.success(bytes)
+            }
+
+            val serverDoc = runCatching {
+                userDoc(uid).collection("skuSkkItems")
+                    .document(item.id)
+                    .get(Source.SERVER)
+                    .await()
+            }.getOrNull()
+            val serverInlineData = serverDoc?.getString("pdfData").orEmpty()
+            if (serverInlineData.isNotBlank()) {
+                val bytes = withContext(Dispatchers.IO) {
+                    Base64.decode(serverInlineData, Base64.DEFAULT).also {
+                        cacheSkuPdfLocally(item, it)
+                    }
+                }
+                return Result.success(bytes)
+            }
+
+            Result.failure(IllegalStateException("File PDF belum dilampirkan atau tidak ditemukan di server."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "users/$uid/skuSkkItems/${item.id}/pdfChunks")
             Result.failure(e)
         }
     }
@@ -2838,227 +3034,122 @@ class BaristamaRepository(
         if (cleanId.isBlank()) return Result.failure(IllegalArgumentException("ID poin SKU/SKK kosong"))
         return try {
             val uid = requireUserId()
-            val statusDocs = runCatching {
-                withTimeoutOrNull(5_000L) {
-                    userDoc(uid).collection("skuSkkStatuses")
-                        .whereEqualTo("itemId", cleanId)
-                        .get()
-                        .await()
-                        .documents
-                }
+            val itemRef = userDoc(uid).collection("skuSkkItems").document(cleanId)
+            val chunkDocs = runCatching {
+                withTimeoutOrNull(6_000L) { itemRef.collection("pdfChunks").get().await().documents }
             }.getOrNull().orEmpty()
-            val idToken = getFirebaseIdToken(forceRefresh = false)
-            if (idToken != null) {
-                val projectId = getProjectId()
-                val databaseId = getDatabaseId()
-                val writes = JSONArray().apply {
-                    statusDocs.forEach { d ->
-                        put(JSONObject().put("delete", restDocFullName(projectId, databaseId, d.reference.path)))
-                    }
-                    put(JSONObject().put("delete", restDocFullName(projectId, databaseId, "users/$uid/skuSkkItems/$cleanId")))
-                }
-                commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
-            } else {
-                statusDocs.chunked(300).forEach { chunk ->
-                    val b = db.batch()
-                    chunk.forEach { b.delete(it.reference) }
-                    b.commit().await()
-                }
-                userDoc(uid).collection("skuSkkItems").document(cleanId).delete().await()
+            chunkDocs.chunked(300).forEach { chunk ->
+                val b = db.batch()
+                chunk.forEach { b.delete(it.reference) }
+                b.commit().await()
             }
+            itemRef.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.DELETE, "users/${auth.currentUser?.uid}/skuSkkItems/$cleanId")
             Result.failure(e)
         }
     }
 
-    suspend fun setStudentSkuSkkStatus(
-        memberId: String,
-        itemId: String,
-        passed: Boolean,
-        evaluatorName: String
-    ): Result<SkuSkkStatus> {
-        val cleanMemberId = memberId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val cleanItemId = itemId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        require(cleanMemberId.isNotBlank() && cleanItemId.isNotBlank()) { "Siswa dan poin SKU/SKK wajib valid." }
-        val statusDocId = "${cleanMemberId}_${cleanItemId}".take(128)
+    suspend fun seedDefaultSkuSkkRows(itemsToInsert: List<SkuSkkItem>): Result<List<SkuSkkItem>> {
+        if (itemsToInsert.isEmpty()) return Result.success(emptyList())
         return try {
             val uid = requireUserId()
-            val cleanEvaluator = evaluatorName.trim().take(120)
-            val status = SkuSkkStatus(
-                id = statusDocId,
-                userId = uid,
-                memberId = memberId.trim().take(128),
-                itemId = itemId.trim().take(128),
-                passed = passed,
-                evaluatorName = cleanEvaluator
-            )
-            val docRef = userDoc(uid).collection("skuSkkStatuses").document(statusDocId)
-            val idToken = getFirebaseIdToken(forceRefresh = false)
-            if (idToken != null) {
-                val projectId = getProjectId()
-                val databaseId = getDatabaseId()
-                val existing = runCatching {
-                    withTimeoutOrNull(2_500L) { docRef.get().await() }
-                }.getOrNull()
-                val canUpdate = existing?.exists() == true &&
-                    existing.getString("userId") == uid &&
-                    existing.getTimestamp("createdAt") != null
-                val writeObj = if (canUpdate) {
-                    val fields = JSONObject().apply {
-                        put("memberId", JSONObject().put("stringValue", status.memberId))
-                        put("itemId", JSONObject().put("stringValue", status.itemId))
-                        put("passed", JSONObject().put("booleanValue", status.passed))
-                        if (cleanEvaluator.isNotBlank()) {
-                            put("evaluatorName", JSONObject().put("stringValue", cleanEvaluator))
-                        }
-                    }
-                    val mask = buildList {
-                        add("memberId")
-                        add("itemId")
-                        add("passed")
-                        if (cleanEvaluator.isNotBlank()) add("evaluatorName")
-                    }
-                    buildRestWriteObj(
-                        projectId = projectId,
-                        databaseId = databaseId,
-                        docRelativePath = docRef.path,
-                        fields = fields,
-                        serverTimestampFields = listOf("updatedAt"),
-                        updateMaskFields = mask
-                    )
+            val prepared = itemsToInsert.map { raw ->
+                val cleanCat = SkuSkkItem.normalizeCategory(raw.category)
+                val docRef = if (raw.id.isBlank()) {
+                    userDoc(uid).collection("skuSkkItems").document()
                 } else {
-                    val fields = JSONObject().apply {
-                        put("userId", JSONObject().put("stringValue", uid))
-                        put("memberId", JSONObject().put("stringValue", status.memberId))
-                        put("itemId", JSONObject().put("stringValue", status.itemId))
-                        put("passed", JSONObject().put("booleanValue", status.passed))
-                        if (cleanEvaluator.isNotBlank()) {
-                            put("evaluatorName", JSONObject().put("stringValue", cleanEvaluator))
-                        }
-                    }
-                    buildRestWriteObj(
-                        projectId = projectId,
-                        databaseId = databaseId,
-                        docRelativePath = docRef.path,
-                        fields = fields,
-                        serverTimestampFields = listOf("createdAt", "updatedAt")
-                    )
+                    userDoc(uid).collection("skuSkkItems").document(raw.id.trim())
                 }
-                commitFirestoreWritesViaRest(projectId, databaseId, JSONArray().put(writeObj), idToken)
-            } else {
-                withTimeout(12_000L) {
-                    try {
-                        docRef.update(status.toUpdateMap()).await()
-                    } catch (_: Exception) {
-                        docRef.set(status.toCreateMap(uid)).await()
-                    }
-                }
+                docRef to raw.copy(
+                    id = docRef.id,
+                    userId = uid,
+                    category = cleanCat
+                )
             }
-            Result.success(status)
+            prepared.chunked(200).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (ref, item) ->
+                    batch.set(ref, item.toCreateMap(uid))
+                }
+                batch.commit().await()
+            }
+            Result.success(prepared.map { it.second })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/skuSkkStatuses/$statusDocId")
+            if (isQuotaExceededError(e)) markWriteCooldown()
+            handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/skuSkkItems")
             Result.failure(e)
         }
     }
 
     suspend fun adjustSkuSkkRowCount(
         targetCount: Int,
-        category: String = "SKU",
-        currentItems: List<SkuSkkItem>
+        category: String = "SKU Ramu",
+        currentItems: List<SkuSkkItem>,
+        precomputedAddItems: List<SkuSkkItem> = emptyList()
     ): Result<List<SkuSkkItem>> {
         val safeTarget = targetCount.coerceIn(0, 100)
-        val cleanCat = if (category.equals("SKK", ignoreCase = true)) "SKK" else "SKU"
+        val cleanCat = SkuSkkItem.normalizeCategory(category)
         return try {
             val uid = requireUserId()
             val sorted = currentItems.sortedBy { it.orderNo }
             val resultItems = sorted.toMutableList()
-            val idToken = getFirebaseIdToken(forceRefresh = false)
-            val projectId = getProjectId()
-            val databaseId = getDatabaseId()
 
             if (safeTarget > sorted.size) {
                 val startNo = (sorted.maxOfOrNull { it.orderNo } ?: 0L).coerceAtLeast(sorted.size.toLong())
                 val toAddCount = safeTarget - sorted.size
-                val newDocs = (1..toAddCount).map { offset ->
-                    val nextNo = (startNo + offset).coerceIn(1L, 500L)
-                    val ref = userDoc(uid).collection("skuSkkItems").document()
+                val newDocs = (0 until toAddCount).map { idx ->
+                    val template = precomputedAddItems.getOrNull(idx)
+                    val nextNo = template?.orderNo ?: (startNo + idx + 1L).coerceIn(1L, 500L)
+                    val templateId = template?.id?.trim().orEmpty()
+                    val ref = if (templateId.isNotBlank()) {
+                        userDoc(uid).collection("skuSkkItems").document(templateId)
+                    } else {
+                        userDoc(uid).collection("skuSkkItems").document()
+                    }
                     val item = SkuSkkItem(
                         id = ref.id,
                         userId = uid,
                         orderNo = nextNo,
-                        pointTitle = "Poin $cleanCat No. $nextNo (ketuk untuk sunting)",
+                        pointTitle = template?.pointTitle?.ifBlank { null }
+                            ?: "Poin $cleanCat No. $nextNo (ketuk untuk sunting)",
                         category = cleanCat
                     )
                     ref to item
                 }
-                if (idToken != null) {
-                    newDocs.chunked(200).forEach { chunk ->
-                        val writes = JSONArray().apply {
-                            chunk.forEach { (ref, item) ->
-                                val fields = JSONObject().apply {
-                                    put("userId", JSONObject().put("stringValue", uid))
-                                    put("orderNo", JSONObject().put("integerValue", item.orderNo.toString()))
-                                    put("pointTitle", JSONObject().put("stringValue", item.pointTitle))
-                                    put("category", JSONObject().put("stringValue", item.category))
-                                }
-                                put(
-                                    buildRestWriteObj(
-                                        projectId = projectId,
-                                        databaseId = databaseId,
-                                        docRelativePath = ref.path,
-                                        fields = fields,
-                                        serverTimestampFields = listOf("createdAt", "updatedAt")
-                                    )
-                                )
-                            }
-                        }
-                        commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
-                    }
-                } else {
-                    newDocs.chunked(200).forEach { chunk ->
-                        val b = db.batch()
-                        chunk.forEach { (ref, item) -> b.set(ref, item.toCreateMap(uid)) }
-                        b.commit().await()
-                    }
+                newDocs.chunked(200).forEach { chunk ->
+                    val b = db.batch()
+                    chunk.forEach { (ref, item) -> b.set(ref, item.toCreateMap(uid)) }
+                    b.commit().await()
                 }
                 resultItems.addAll(newDocs.map { it.second })
             } else if (safeTarget < sorted.size) {
                 val toRemove = sorted.drop(safeTarget)
-                val allStatuses = runCatching {
-                    withTimeoutOrNull(5_000L) {
-                        userDoc(uid).collection("skuSkkStatuses").get().await().documents
-                    }
-                }.getOrNull().orEmpty()
-                val removeIds = toRemove.map { it.id }.toSet()
-                val matchingStatusRefs = allStatuses
-                    .filter { it.getString("itemId").orEmpty() in removeIds }
-                    .map { it.reference }
-
-                if (idToken != null) {
-                    val deletePaths = toRemove.map { "users/$uid/skuSkkItems/${it.id}" } +
-                        matchingStatusRefs.map { it.path }
-                    deletePaths.chunked(200).forEach { chunk ->
-                        val writes = JSONArray().apply {
-                            chunk.forEach { p ->
-                                put(JSONObject().put("delete", restDocFullName(projectId, databaseId, p)))
+                val chunkDeleteRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+                toRemove.forEach { item ->
+                    if (item.pdfChunkCount > 0L) {
+                        val cSnap = runCatching {
+                            withTimeoutOrNull(4_000L) {
+                                userDoc(uid).collection("skuSkkItems").document(item.id)
+                                    .collection("pdfChunks").get().await()
                             }
-                        }
-                        commitFirestoreWritesViaRest(projectId, databaseId, writes, idToken)
+                        }.getOrNull()
+                        if (cSnap != null) chunkDeleteRefs += cSnap.documents.map { it.reference }
                     }
-                } else {
-                    val deleteRefs = toRemove.map { userDoc(uid).collection("skuSkkItems").document(it.id) } +
-                        matchingStatusRefs
-                    deleteRefs.chunked(200).forEach { chunk ->
-                        val b = db.batch()
-                        chunk.forEach { b.delete(it) }
-                        b.commit().await()
-                    }
+                }
+                val deleteRefs = chunkDeleteRefs + toRemove.map {
+                    userDoc(uid).collection("skuSkkItems").document(it.id)
+                }
+                deleteRefs.chunked(200).forEach { chunk ->
+                    val b = db.batch()
+                    chunk.forEach { b.delete(it) }
+                    b.commit().await()
                 }
                 resultItems.subList(safeTarget, resultItems.size).clear()
             }
@@ -3066,6 +3157,7 @@ class BaristamaRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (isQuotaExceededError(e)) markWriteCooldown()
             handleFirestoreError(e, OperationType.WRITE, "users/${auth.currentUser?.uid}/skuSkkItems")
             Result.failure(e)
         }
@@ -3269,6 +3361,7 @@ class BaristamaRepository(
                     "attendanceSessions",
                     "attendanceRecords",
                     "learningMaterials",
+                    "skuSkkItems",
                     "quizQuestions",
                     "quizAttempts",
                     "agendaEvents",
